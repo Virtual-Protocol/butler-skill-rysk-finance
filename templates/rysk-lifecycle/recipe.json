@@ -1,0 +1,49 @@
+{
+  "id": "rysk-lifecycle",
+  "description": "Watch every Rysk put the owner has sold, in every wallet, to its outcome: a heads-up the day before and what Rysk paid back once it settles. One per owner; it only reports.",
+  "keywords": [
+    "assigned",
+    "cash secured put",
+    "delivered",
+    "expiry",
+    "heads-up",
+    "hyperevm",
+    "physically settled",
+    "positions",
+    "put option",
+    "rysk",
+    "rysk options",
+    "settlement"
+  ],
+  "triggers": [
+    "timer"
+  ],
+  "params": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "RYSK_SCRIPTS"
+    ],
+    "properties": {
+      "HEADS_UP_HOURS": {
+        "type": "number",
+        "minimum": 1,
+        "maximum": 168,
+        "default": 24,
+        "description": "How long before a put's expiry its heads-up is sent. Sent once per put."
+      },
+      "RYSK_SCRIPTS": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Full path of the rysk-finance skill's scripts folder: what `echo \"${BEVO_SKILLS_DIR:-$HOME/skills}/rysk-finance/scripts\"` prints in the chat that files it (a duty's HOME is its run directory)."
+      }
+    }
+  },
+  "status": {
+    "starting": "First check {next}",
+    "watching": "{count} open · first {when} · check {next}",
+    "settling": "{count} awaiting Rysk · check {next}",
+    "none": "No Rysk puts held · next check {next}",
+    "unreadable": "Couldn't read the account · retry {next}"
+  }
+}
