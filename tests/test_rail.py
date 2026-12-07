@@ -1,0 +1,180 @@
+"""The shared rail: hashing against viem, the smart account against the factory, the card in each
+language, and the envelope a duty's `bevo.run` reads."""
+import contextlib
+import importlib.util
+import io
+import json
+import re
+import string
+import sys
+import unittest
+from unittest import mock
+
+import fakes
+from fakes import World
+
+import client  # noqa: E402
+import quote  # noqa: E402
+import rail  # noqa: E402
+import rysk  # noqa: E402
+
+# viem's hashTypedData for a Rysk Confirmation and a VenueAction card, and
+# privateKeyToAccount(0x59c6...690d).signTypedData of the card.
+CONFIRMATION_DIGEST = "0xc5d9b91cdd84f71601c32d3ccdf9d4ece60c5a1df3911f30eb408a9d5a2a6e59"
+CARD_DIGEST = "0x42af2ff9c1f45b113cae3b4b4c8ae9392df290ba4561c4bf0d6a4917735b8fe3"
+CARD_SIGNATURE = ("0xb5b5e183d797f5fac525caab44eb95976918694e1a6295ba53e1e5dcb9258f0c15467712cf8b4d364baef9bffbb3"
+                  "0969d77d9903c97e48aa6539dfbb793e195d1c")
+
+
+class Vectors(unittest.TestCase):
+    def test_the_confirmation_digest_matches_viem(self):
+        c = {"maker": "0x418e14e4d34add3c23d2be1c11e6b02e628ae6dd", "assetAddress": fakes.UETH, "chainId": 999,
+             "expiry": 1796976000, "isPut": True, "nonce": 1796633103441, "price": 19320000000000000000,
+             "quantity": 500000000000000000, "quoteNonce": 1796633103441516,
+             "quoteSignature": "0xf80b0f11d664000c37353a60a12292aaefea6222514533b617cc69dfc6c5824c32799a0946f4e54ad87b"
+                               "1245e391c5f3529c8d25222372b191c969cbffe324ff1c",
+             "strike": 140000000000, "taker": "0xC1cd9df7902A204A3a51A62cA41672c0fEB282bd", "isTakerBuy": False,
+             "usd": fakes.USDC, "collateralAsset": fakes.USDC, "collateralAmount": 700000000, "gasFee": 12345}
+        self.assertEqual("0x" + rail.typed_digest(client.confirmation_typed(c)).hex(), CONFIRMATION_DIGEST)
+
+    def test_the_card_digest_and_signature_match_viem(self):
+        typed = {"domain": {"name": "Rysk", "version": "1", "chainId": 8453,
+                            "verifyingContract": "0x000000000000000000000000000000007279736b"},
+                 "types": {"VenueAction": [{"name": "summary", "type": "string"}, {"name": "option", "type": "string"},
+                                           {"name": "key", "type": "string"},
+                                           {"name": "detailsHash", "type": "bytes32"},
+                                           {"name": "deadline", "type": "uint64"}]},
+                 "primaryType": "VenueAction",
+                 "message": {"summary": "풋 매도: ETH 0.5", "option": "ETH $1,400 put", "key": "rysk:k:1",
+                             "detailsHash": "0x" + "ab" * 32, "deadline": "1796634000"}}
+        digest = rail.typed_digest(typed)
+        self.assertEqual("0x" + digest.hex(), CARD_DIGEST)
+        self.assertEqual(rail.sign_digest(fakes.OWNER_KEY, digest), CARD_SIGNATURE)
+        self.assertEqual(rail.recover_address(digest, CARD_SIGNATURE), fakes.OWNER)
+
+    def test_the_smart_account_is_bevo_servers(self):
+        # A public test account and the HyperEVM account the MAv2 factory gives it.
+        self.assertEqual(rail.smart_account("0x70997970C51812dc3A010C7d01b50e0d17dc79C8"),
+                         "0xC1cd9df7902A204A3a51A62cA41672c0fEB282bd")
+
+    def test_the_tag_is_a_skill_action_address(self):
+        tag = int(rail.APPROVAL_ADDRESS, 16)
+        self.assertTrue(0xFFFF < tag < 2 ** 32)
+        self.assertEqual(bytes.fromhex(rail.APPROVAL_ADDRESS[-8:]), b"rysk")
+
+    def test_exact_units(self):
+        self.assertEqual(quote.units(18.1, 10 ** 18), 18100000000000000000)
+        self.assertEqual(quote.units(0.5, 10 ** 18), 5 * 10 ** 17)
+        self.assertEqual(quote.units(56.5, 10 ** 8), 5650000000)
+        self.assertEqual(rail.micro(1967598), "1.967598")
+        self.assertEqual(rail.micro(700000000), "700")
+
+
+class Languages(unittest.TestCase):
+    @staticmethod
+    def fields(text):
+        return sorted(f for _, f, _, _ in string.Formatter().parse(text) if f)
+
+    def test_every_language_has_englishs_keys_and_placeholders(self):
+        for table in (rysk.SUMMARY, rysk.READING):
+            for lang in ("ko", "zh"):
+                self.assertEqual(set(table[lang]), set(table["en"]), lang)
+                for key, text in table["en"].items():
+                    self.assertEqual(self.fields(table[lang][key]), self.fields(text), (lang, key))
+
+    def test_no_korean_particle_after_a_placeholder(self):
+        for text in list(rysk.SUMMARY["ko"].values()) + list(rysk.READING["ko"].values()):
+            self.assertIsNone(re.search(r"\}(을|를|이|가|은|는)", text), text)
+
+    def test_a_card_in_each_language(self):
+        seen = {}
+        for code in ("en", "ko-KR", "zh"):
+            w = World()
+            w.locale = code
+            with w.install(), mock.patch.object(rysk, "ACCOUNT_SIGNING", True), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rysk.main(["open", "--instrument", "ETH-11DEC26-1400-P", "--size", "0.5",
+                                            "--min-premium", "9", "--max-collateral", "700",
+                                            "--idempotency-key", "k:" + code]), 0)
+            _, typed, argv = w.cards[-1]
+            seen[code] = (typed["message"]["summary"], json.loads(argv[argv.index("--reading") + 1]),
+                          argv[argv.index("--purpose") + 1], typed["message"]["collateral"])
+        self.assertIn("Sell 0.5 ETH", seen["en"][0])
+        self.assertIn("풋 매도", seen["ko-KR"][0])
+        self.assertIn("卖出", seen["zh"][0])
+        self.assertIn("담보", seen["ko-KR"][1])
+        self.assertIn("抵押", seen["zh"][1])
+        self.assertIn("Collateral", seen["en"][1])
+        self.assertNotEqual(seen["en"][2], seen["ko-KR"][2])
+        self.assertNotEqual(seen["en"][2], seen["zh"][2])
+        self.assertIn("만기까지", seen["ko-KR"][3])
+        for summary, reading, purpose, _ in seen.values():
+            self.assertLessEqual(len(purpose), 140)
+            self.assertLessEqual(len(reading), 8)
+            self.assertTrue(all(len(k) <= 40 and 0 < len(v) <= 80 for k, v in reading.items()))
+
+
+class Envelope(unittest.TestCase):
+    def test_ok_on_every_answer_and_a_refusal_on_stdout(self):
+        self.assertEqual(rail.envelope(0, {"status": "depositing"}, None), {"ok": True, "status": "depositing"})
+        out = rail.envelope(2, None, "refused: no")
+        self.assertEqual(out, {"ok": False, "error": {"code": "refused", "message": "no"}})
+        self.assertEqual(rail.envelope(3, {"tx": "0x1"}, "anomaly: maybe")["error"]["code"], "may_have_acted")
+
+    def test_bevo_run_reads_it(self):
+        path = fakes.bevo_py()
+        if not path.exists():
+            self.skipTest("the Butler runtime's bevo.py is not checked out (BEVO_PY or BEVO_RUNTIME)")
+        sys.path.insert(0, str(path.parent))
+        try:
+            spec = importlib.util.spec_from_file_location("bevo_for_test", path)
+            bevo = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(bevo)
+        except Exception as e:  # noqa: BLE001 - bevo.py needs a duty's environment to load
+            self.skipTest("bevo.py does not load here: %s" % e)
+        finally:
+            sys.path.remove(str(path.parent))
+        if not hasattr(bevo, "_result"):
+            self.skipTest("this bevo.py predates bevo.run's envelope reading")
+        for status in ("depositing", "waiting_funds", "ready"):
+            out = rail.envelope(0, {"venue": "rysk", "status": status}, None)
+            r = bevo._result(0, json.dumps(out).encode(), b"", timed_out=False, not_started=None)
+            self.assertIs(r.ok, True, status)
+        waiting = rail.envelope(0, {"venue": "rysk", "waiting_for": "approval", "ready": False}, None)
+        self.assertIs(bevo._result(0, json.dumps(waiting).encode(), b"", timed_out=False, not_started=None).ok, True)
+        refused = rail.envelope(2, None, "refused: your HyperEVM account holds 1 USDC")
+        r = bevo._result(2, json.dumps(refused).encode(), b"refused: your HyperEVM account holds 1 USDC\n",
+                         timed_out=False, not_started=None)
+        self.assertIs(r.ok, False)
+        self.assertIn("HyperEVM account holds", r.message)
+        maybe = rail.envelope(3, {"venue": "rysk"}, "anomaly: Rysk did not answer")
+        self.assertIs(bevo._result(3, json.dumps(maybe).encode(), b"", timed_out=False, not_started=None).ok, False)
+
+
+class Serve(unittest.TestCase):
+    def test_exit_codes_and_one_json_answer(self):
+        w = World()
+        with w.install():
+            for exc, code in ((rail.Refused("no"), 2), (rail.Unreadable("down"), 1), (rysk.Anomaly("maybe"), 3)):
+                def run(args, exc=exc):
+                    raise exc
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                    got = rail.serve(run, mock.Mock(idempotency_key=None, op="x"), rysk.Anomaly)
+                self.assertEqual(got, code)
+                self.assertFalse(json.loads(out.getvalue())["ok"])
+
+
+class State(unittest.TestCase):
+    def test_old_approvals_age_out_but_never_one_executing(self):
+        w = World()
+        with w.install():
+            rail.save_approval({"key": "old", "status": "done", "payload": {}})
+            rail.save_approval({"key": "busy", "status": "executing", "payload": {}})
+            rail.prune_state(now=__import__("time").time() + rail.STATE_KEEP_SEC + 10)
+            self.assertIsNone(rail.load_approval("old"))
+            self.assertIsNotNone(rail.load_approval("busy"))
+
+
+if __name__ == "__main__":
+    unittest.main()
