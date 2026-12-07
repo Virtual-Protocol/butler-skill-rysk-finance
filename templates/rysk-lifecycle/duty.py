@@ -101,43 +101,38 @@ def accounts():
     return out
 
 
-def usd(n):
-    return "$%s" % format(round(float(n), 2), ",.2f")
+def money(n):
+    """A dollar value for a note, with its cents: the note writes the "$"."""
+    return format(round(float(n), 2), ",.2f")
 
 
-def price(n):
+def amount(n):
+    """A price for a note, trimmed to what a person says: the note writes the "$"."""
     n = float(n)
-    return "$%s" % (format(round(n, 2), ",.2f") if n < 100 else format(round(n), ",.0f"))
-
-
-def label(rec):
-    d = datetime.datetime.fromtimestamp(rec["expiry"], datetime.timezone.utc)
-    where = " in the “%s” wallet" % rec["where"] if rec["wallet"] else ""
-    return "%s %s put, %d %s%s" % (rec["underlying"], price(rec["strike"]), d.day, d.strftime("%b"), where)
+    return format(round(n, 2), ",.2f") if n < 100 else format(round(n), ",.0f")
 
 
 def heads_up(rec, spot, now):
+    """A note's words are translated where the duty runs, its values are not: the option goes by
+    Rysk's own name and the wallet by its label."""
     hours = round(max(0, rec["expiry"] - now) / 3600)
-    size = ("%.8f" % rec["size"]).rstrip("0").rstrip(".")
     if spot >= rec["strike"]:
-        lean = ("That is above your %s: if it ends there your %s USDC comes back and you keep the premium"
-                % (price(rec["strike"]), format(rec["strike"] * rec["size"], ",.2f")))
+        bevo.notify("heads_up_above", wallet=rec["where"] or None, option=rec["instrument"],
+                    asset=rec["underlying"], spot=amount(spot), strike=amount(rec["strike"]),
+                    collateral=money(rec["strike"] * rec["size"]), hours=hours)
     else:
-        lean = ("That is under your %s: if it ends there Rysk delivers %s %s to you at %s each, which you "
-                "agreed to buy" % (price(rec["strike"]), size, rec["underlying"], price(rec["strike"])))
-    bevo.notify("%s: %s is at %s. %s. It expires in about %d hours." % (
-        label(rec), rec["underlying"], price(spot), lean, hours))
+        bevo.notify("heads_up_under", wallet=rec["where"] or None, option=rec["instrument"],
+                    asset=rec["underlying"], spot=amount(spot), strike=amount(rec["strike"]),
+                    size=("%.8f" % rec["size"]).rstrip("0").rstrip("."), hours=hours)
 
 
 def outcome(rec, done):
-    back = " and ".join("%s %s" % (("%.6f" % r["amount"]).rstrip("0").rstrip("."), r["symbol"])
-                        for r in done.get("received") or []) or "nothing yet"
+    received = " + ".join("%s %s" % (("%.6f" % r["amount"]).rstrip("0").rstrip("."), r["symbol"])
+                          for r in done.get("received") or []) or None
     if done.get("assigned"):
-        text = ("Rysk settled it below the strike: it delivered %s to your HyperEVM account. It is yours to "
-                "keep; I will only sell it if you ask." % back)
+        bevo.notify("settled_assigned", wallet=rec["where"] or None, option=rec["instrument"], received=received)
     else:
-        text = "It expired above the strike: Rysk paid back %s to your HyperEVM account, and you kept the premium." % back
-    bevo.notify("%s: %s" % (label(rec), text))
+        bevo.notify("settled_kept", wallet=rec["where"] or None, option=rec["instrument"], received=received)
 
 
 def fire():
@@ -188,8 +183,8 @@ def fire():
             late = now - rec["expiry"]
             if late > SETTLE_ALARM_SECONDS and not rec["alarm"]:
                 rec["alarm"] = True
-                bevo.notify("%s: it expired %d hours ago and Rysk has not settled it yet. Nothing is lost; I am "
-                            "still watching." % (label(rec), round(late / 3600)))
+                bevo.notify("no_settlement", wallet=rec["where"] or None, option=rec["instrument"],
+                            hours=round(late / 3600))
     bevo.state["held"] = held
     open_ = [r for r in held.values() if r["expiry"] > now]
     if waiting:

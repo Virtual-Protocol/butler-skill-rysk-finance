@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import unittest
@@ -17,6 +18,33 @@ MAIN = "0x9999000000000000000000000000000000000009"
 DUTY_WALLET = "0xAbC0000000000000000000000000000000000001"
 EXPIRY = 1796976000
 HOUR = 3600
+
+
+NOTES = json.loads((ROOT / "recipe.json").read_text())["notes"]
+SEPARATOR = " · "
+
+
+def fill(template, values):
+    """The container's fill: a " · " part that names a missing value is left out, and numbers
+    are written en-US with at most 2 decimals."""
+    out = []
+    for part in template.split(SEPARATOR):
+        missing = False
+
+        def value(match):
+            nonlocal missing
+            v = values.get(match.group(1))
+            if v is None or v == "":
+                missing = True
+                return ""
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                return format(v, ",") if float(v).is_integer() else format(round(v, 2), ",")
+            return str(v)
+
+        text = re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", value, part)
+        if not missing and text.strip():
+            out.append(text.strip())
+    return SEPARATOR.join(out)
 
 
 class BevoError(Exception):
@@ -41,13 +69,20 @@ class Fake:
         self.times, self.accounts, self.state = list(times), accounts, dict(state or {})
         self.rows, self.down = list(rows), down
         self.notes, self.statuses, self.logs, self.calls = [], [], [], []
+        self.pushes, self.named = [], []
         self.now = self.times[0]
 
     def log(self, m):
         self.logs.append(m)
 
-    def notify(self, text, **kw):
+    def notify(self, text, quiet=False, push=None, **values):
+        """A named note is rendered the way the container renders it, in English."""
+        if values:
+            note = NOTES[text]
+            self.named.append(text)
+            text, push = fill(note["text"], values), fill(note.get("push") or "", values) or None
         self.notes.append(text)
+        self.pushes.append(push)
 
     def status(self, name, **values):
         self.statuses.append((name, values))
@@ -114,13 +149,34 @@ class Lifecycle(unittest.TestCase):
     def test_a_duty_wallets_account_is_found_by_its_rysk_row(self):
         f = run(Fake([EXPIRY - 20 * HOUR], {DUTY_WALLET: {"positions": [put(spot=1500)]}}, rows=[DUTY_WALLET, MAIN]))
         self.assertEqual(len([c for c in f.calls if "--wallet" in c]), 1)
-        self.assertIn("“weekly-puts” wallet", f.notes[0])
+        self.assertTrue(f.notes[0].startswith("weekly-puts · ETH-11DEC26-1400-P: "), f.notes[0])
 
     def test_unreadable_is_never_none_held(self):
         f = run(Fake([EXPIRY], {}, down=True))
         self.assertEqual(f.statuses[-1][0], "unreadable")
         f = run(Fake([EXPIRY], {}))
         self.assertEqual(f.statuses[-1][0], "none")
+
+
+class Notes(unittest.TestCase):
+    """Every notice is a named note: its words are translated in the container, its values are not."""
+
+    def test_every_notice_is_named_and_every_name_is_used(self):
+        source = (ROOT / "duty.py").read_text()
+        self.assertEqual(set(re.findall(r'bevo\.(?:notify|done)\("([a-z_]+)"', source)), set(NOTES))
+        self.assertNotRegex(source, r'bevo\.(?:notify|done)\((?!")')
+
+    def test_the_heads_up_reads_whole_with_its_push(self):
+        f = run(Fake([EXPIRY - 20 * HOUR], {MAIN: {"positions": [put(spot=1350)]}}))
+        self.assertEqual(f.notes, ["ETH-11DEC26-1400-P: ETH is at $1,350, under your $1,400: if it ends there Rysk "
+                                   "delivers 0.5 ETH to you at $1,400 each, which you agreed to buy · It expires in "
+                                   "about 20 hours."])
+        self.assertEqual(f.pushes, ["ETH-11DEC26-1400-P expires in ~20 h: ETH $1,350, under your strike"])
+
+    def test_the_outcome_push_says_what_came_back(self):
+        state = run(Fake([EXPIRY - 86400 * 2], {MAIN: {"positions": [put()]}})).state
+        f = run(Fake([EXPIRY + HOUR], {MAIN: {"settled": [settled(assigned=True)]}}, state))
+        self.assertEqual(f.pushes, ["ETH-11DEC26-1400-P settled under your strike: 0.5 UETH delivered"])
 
 
 if __name__ == "__main__":

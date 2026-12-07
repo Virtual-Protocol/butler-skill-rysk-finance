@@ -45,5 +45,27 @@
     "settling": "{count} awaiting Rysk · check {next}",
     "none": "No Rysk puts held · next check {next}",
     "unreadable": "Couldn't read the account · retry {next}"
+  },
+  "notes": {
+    "heads_up_above": {
+      "text": "{wallet} · {option}: {asset} is at ${spot}, above your ${strike}: if it ends there your {collateral} USDC comes back and you keep the premium · It expires in about {hours} hours.",
+      "push": "{option} expires in ~{hours} h: {asset} ${spot}, above your strike"
+    },
+    "heads_up_under": {
+      "text": "{wallet} · {option}: {asset} is at ${spot}, under your ${strike}: if it ends there Rysk delivers {size} {asset} to you at ${strike} each, which you agreed to buy · It expires in about {hours} hours.",
+      "push": "{option} expires in ~{hours} h: {asset} ${spot}, under your strike"
+    },
+    "settled_assigned": {
+      "text": "{wallet} · {option}: Rysk settled it below the strike · It delivered {received} to your HyperEVM account · It is yours to keep; I will only sell it if you ask.",
+      "push": "{option} settled under your strike: {received} delivered"
+    },
+    "settled_kept": {
+      "text": "{wallet} · {option}: it expired above the strike · Rysk paid back {received} to your HyperEVM account · You kept the premium.",
+      "push": "{option} expired above your strike: you kept the premium"
+    },
+    "no_settlement": {
+      "text": "{wallet} · {option}: it expired {hours} hours ago and Rysk has not settled it yet. Nothing is lost; I am still watching.",
+      "push": "{option}: not settled yet; still watching"
+    }
   }
 }

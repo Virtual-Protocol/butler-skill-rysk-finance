@@ -107,9 +107,9 @@ nothing this turn.
    is this exact put and pays at least the floor after Rysk's fee. Never poll. Asked later,
    run **the same command again**: `filled_size`, `avg_price`, `net_usd`, `fee_usd`,
    `collateral_usdc`, `expiry_utc`. Exit 2: nothing sold; its reason as written. Exit 3: it
-   may have sold: never re-run; read step 1, tell them. After a confirmed sale, unasked:
-   `duty_list`; the owner needs one `rysk-lifecycle` duty (Duty usage). Never for an
-   unknown or failed sale.
+   may have sold: never re-run; read step 1, tell them. Once a sale's card is filed, in that
+   turn, unasked: `duty_list`; no `rysk-lifecycle`: file it (Duty usage), `params` only
+   `RYSK_SCRIPTS`.
 
 7. [FIXED] Withdraw only when asked: `--amount` at most this turn's `account.usdc`, or
    `--all` for all of it ("everything", "all my money"); never both. It moves USDC from

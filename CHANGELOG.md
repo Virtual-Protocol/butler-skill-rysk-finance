@@ -31,3 +31,9 @@ what Butler's server did for Rysk now done by the skill.
 - **Template `rysk-lifecycle`** from `options-lifecycle@13`, Rysk only.
 - Dropped from options-trading's Rysk path: `--pay-with` (USDC on HyperEVM is the one
   collateral), the first-time quiz, and the `positions --address` listing (`account` shows it).
+- **The lifecycle duty is filed with the first trade's card**, in that turn, when no live one
+  watches the account: a trade is confirmed by a background run, after the turn has ended.
+- **Every duty notice is a named note in the owner's language**, with a lock-screen line that
+  says what happened. The words live in the template's `recipe.json` `notes` and are
+  translated where the duty runs; the values (the option's venue name, prices, sizes, wallet
+  labels) are not. A part whose value is unknown is left out, not guessed.
