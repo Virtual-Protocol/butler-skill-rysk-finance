@@ -43,6 +43,18 @@ class Money(unittest.TestCase):
         self.assertEqual(out["holds_usdc"], "1000")
         self.assertIn(TAKER, out["card_line"])
 
+    def test_a_note_after_the_json_is_not_an_unreadable_answer(self):
+        answer = self.w.answer
+
+        def noted(argv):
+            out = answer(argv)
+            if argv[:2] == ["bevo-read", "assets"]:
+                return 0, json.dumps(out) + "\nnote: SOL sells always keep 0.0025 SOL for gas"
+            return out
+        self.w.answer = noted
+        code, out = run("deposit", "--amount", "25", "--idempotency-key", "k", "--dry-run")
+        self.assertEqual(code, 0, out)
+
     def test_deposit_dry_run_files_nothing(self):
         code, out = run("deposit", "--amount", "25", "--idempotency-key", "rysk:dep:1", "--dry-run")
         self.assertEqual(code, 0)

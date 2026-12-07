@@ -119,10 +119,11 @@ def run_json(argv, what):
     if done.returncode != 0:
         raise Unreadable("%s failed: %s" % (what, (done.stderr or done.stdout).strip()[:300]))
     # `bevo-read request` prints a status line ("approval 7: approved and done") before its JSON.
+    # and `bevo-read assets` a note after it: the first JSON object is the answer.
     text = done.stdout
-    start = text.find("{") if not text.lstrip().startswith("{") else 0
+    start = text.find("{")
     try:
-        return json.loads(text[start:] if start >= 0 else text)
+        return json.JSONDecoder().raw_decode(text[max(start, 0):])[0]
     except ValueError:
         raise Unreadable("%s did not answer JSON" % what)
 
