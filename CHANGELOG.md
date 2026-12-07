@@ -21,7 +21,11 @@ what Butler's server did for Rysk now done by the skill.
 - `--wallet` acts for another Butler wallet only inside that wallet's own duty; a chat reads it.
 - **`scripts/portfolio.py`** answers the platforms sync keylessly; **`scripts/venue.py`** lists
   unsettled puts at teardown and moves nothing.
-- **The Platforms row is refreshed** after a sale, when a put settles, and after each expiry.
+- **The Platforms row is refreshed for what the Butler cannot see.** The Butler syncs 8 s after a
+  chat command or a duty note that runs this skill; the skill adds the background run that carries
+  out an approved sale (15 s after, once Rysk lists it) and a balance watcher per wallet for a
+  deposit landing in the HyperEVM account and each put settling after its expiry. No state file is
+  kept for comparing reads.
 - **Every answer carries `ok`**; a refusal is `{ok: false, error}` on stdout too.
 - **Rysk's pace** (one request per 100 ms) is kept, and sizes are sent as exact integers.
 - **Template `rysk-lifecycle`** from `options-lifecycle@13`, Rysk only.

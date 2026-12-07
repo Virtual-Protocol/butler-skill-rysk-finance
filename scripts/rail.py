@@ -964,21 +964,21 @@ def notify(line):
 
 
 # --- the Platforms row ----------------------------------------------------------------------------
+# The Butler refreshes the row itself 8 s after a chat command or a duty's note that runs this skill.
+# What it cannot see happens after the command returned: the background run that carries out an
+# approved sale, a deposit landing in the HyperEVM account, a put settling after its expiry. Only
+# those are refreshed here.
 
 #: The hub installs the skill under its name: the folder above scripts/.
 HUB_NAME = os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) or "rysk-finance"
-#: Commands whose approved run changes what the wallet holds at Rysk. A deposit or a withdrawal moves
-#: the wallet's own HyperEVM USDC, which the Rysk row does not count, so neither refreshes it.
+#: Commands whose approved run (the background run that finishes the card) changes what Rysk holds.
 BALANCE_OPS = ("open",)
-PLATFORMS_FILE = "platforms.json"
-#: An entry no command used for this long is dropped: a container runs one duty wallet after another.
-PLATFORMS_KEEP_SEC = 90 * 86400
 #: Rysk's operator settles a sale on-chain after its confirm answers; its positions list it seconds later.
 SETTLE_SEC = 15
 
 
 def _platforms_here():
-    """Only a Butler has a Platforms tab: elsewhere (a developer's shell, the tests) nothing is kept."""
+    """Only a Butler has a Platforms tab: elsewhere (a developer's shell, the tests) nothing is run."""
     return bool(shutil.which("bevo-platforms"))
 
 
@@ -998,70 +998,34 @@ def refresh_platforms(wallet, delay=0):
         pass
 
 
-def _platforms_entry(wallet, update):
-    """Applies `update(entry or None)` to `wallet`'s entry and stamps it; never fails the command."""
-    if not _platforms_here():
-        return
-    path = os.path.join(STATE_DIR, PLATFORMS_FILE)
-    try:
-        with open(path) as fh:
-            book = json.load(fh)
-        if not isinstance(book, dict):
-            book = {}
-    except (OSError, ValueError):
-        book = {}
-    now = time.time()
-    book = {w: e for w, e in book.items()
-            if isinstance(e, dict) and now - float(e.get("at") or now) < PLATFORMS_KEEP_SEC}
-    book[wallet.lower()] = {**update(book.get(wallet.lower())), "at": now}
-    try:
-        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
-        tmp = "%s.%d.tmp" % (path, os.getpid())
-        with open(tmp, "w") as fh:
-            json.dump(book, fh)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except OSError:
-        pass
-
-
 def holdings_mark(account):
-    """What a sync would show differently: each put not yet settled, and each settled one. The free
-    USDC is the wallet's own and not in the row; spot moves every read and is left out."""
+    """What a sync would show differently, from an account view: each put not yet settled, each settled
+    one, and the HyperEVM USDC to the cent. Spot moves every read and is left out."""
     if not isinstance(account, dict):
         return "none"
     return json.dumps({
         "open": sorted("%s:%s" % (p.get("instrument"), p.get("size")) for p in account.get("positions") or []),
         "settled": sorted(str(s.get("instrument")) for s in account.get("settled") or []),
+        "usdc": round(float(account.get("usdc") or 0), 2),
     }, sort_keys=True)
 
 
-def account_read(wallet, account):
-    """An `account` read: refresh the row when what the wallet holds at Rysk changed since the last read
-    (a put settled). A wallet's first read only records."""
-    mark, changed = holdings_mark(account), []
-
-    def update(entry):
-        if entry and entry.get("mark") != mark and (entry.get("mark") is not None or entry.get("acted")):
-            changed.append(True)
-        return {"mark": mark}
-
-    _platforms_entry(wallet, update)
-    if changed:
-        refresh_platforms(wallet)
+def note_expiries(wallet, account):
+    """An account read: each held put's settlement is refreshed after its expiry, whoever sold it (the
+    Butler sees no expiry)."""
     held = [p.get("expirySec") for p in (account or {}).get("positions") or [] if p.get("expirySec")]
     if held:
         watch_balance(wallet, expiries=held)
 
 
-def balance_changed(wallet):
-    """An approved sale changed what is held: refresh once Rysk lists it."""
-    _platforms_entry(wallet, lambda entry: {**(entry or {"mark": None}), "acted": True})
-    refresh_platforms(wallet, SETTLE_SEC)
-
-
+#: How long the watcher follows a deposit: the card may wait, then the bridge.
+DEPOSIT_WATCH_SEC = 2 * 3600
 #: Rysk settles an expired put some time after expiry: the row is refreshed this long after it, twice.
 SETTLE_AFTER_SEC = (60 * 60, 6 * 3600)
+#: (seconds since the watcher started, seconds between reads) while a deposit is followed.
+BALANCE_PACE = ((600, 20), (3600, 60), (None, 300))
+#: Unreadable reads in a row before the watcher stops; the hourly sync still covers it.
+BALANCE_FAILS = 10
 
 
 def _watch_path(wallet):
@@ -1086,20 +1050,27 @@ def _write_watch(wallet, plan):
     os.replace(tmp, _watch_path(wallet))
 
 
-def watch_balance(wallet, expiries=()):
-    """Refresh the row after each held put's expiry, when Rysk settles it, in one background run per
-    wallet that sleeps to the next one. Best effort, like every refresh."""
+def watch_balance(wallet, deposit=False, usdc=None, deposit_key=None, expiries=()):
+    """Follow what changes after the command has returned (a deposit landing, a put settling) in one
+    background run per wallet, which refreshes the row when it happens. Best effort: never fails the command."""
     if not _platforms_here():
         return
     try:
         with key_lock("balance-watch:%s" % wallet.lower()):
             plan = _read_watch(wallet)
             now = time.time()
+            if deposit:
+                plan["deposit_until"] = max(plan.get("deposit_until") or 0, now + DEPOSIT_WATCH_SEC)
+                if usdc is not None and "deposit_from" not in plan:
+                    plan["deposit_from"] = round(float(usdc), 2)
+                if deposit_key:
+                    plan["deposit_key"] = deposit_key
             due = sorted({int(e) + after for e in expiries for after in SETTLE_AFTER_SEC if int(e) + after > now}
                          | {a for a in plan.get("at") or [] if a > now})
-            if not due:
+            if due:
+                plan["at"] = due
+            if not (plan.get("deposit_until") or plan.get("at")):
                 return
-            plan["at"] = due
             if plan.get("pid") and _alive(plan["pid"]):
                 _write_watch(wallet, plan)
                 return
@@ -1113,36 +1084,78 @@ def watch_balance(wallet, expiries=()):
         pass
 
 
-def balance_watch_loop(wallet, now=time.time, sleep=time.sleep):
-    """The background run `watch_balance` starts: refresh the row at each due time, then stop."""
+def _deposit_unsent(key):
+    """Whether the deposit's card was turned down, lapsed or failed: nothing is on its way."""
+    try:
+        read = read_request(key, "trade")
+    except Unreadable:
+        return False
+    return read.get("approvalStatus") in ("rejected", "expired", "failed") or read.get("state") in ("failed",)
+
+
+def balance_watch_loop(wallet, read, now=time.time, sleep=time.sleep):
+    """The background run `watch_balance` starts. While a deposit is followed it reads the account
+    (`read()`, the account view, its baseline kept in memory) and refreshes the row when the holdings
+    change, and once the USDC rises above what it held when the deposit was filed (even before its
+    first read). At each settlement time it refreshes once. It stops when nothing is left."""
+    started, fails, last = now(), 0, None
     while True:
+        following = _read_watch(wallet)
+        view = None
+        if following.get("deposit_until"):
+            try:
+                view = read()
+                fails = 0
+            except Exception:  # noqa: BLE001 - one unreadable read is retried
+                fails += 1
         with key_lock("balance-watch:%s" % wallet.lower()):
             plan = _read_watch(wallet)
             t = now()
+            if view is not None:
+                mark = holdings_mark(view)
+                changed = last is not None and mark != last
+                last = mark
+                usdc = round(float(view.get("usdc") or 0), 2)
+                if plan.get("deposit_until") and plan.get("deposit_from") is not None and usdc > plan["deposit_from"]:
+                    changed = True
+                    for k in ("deposit_until", "deposit_from", "deposit_key"):
+                        plan.pop(k, None)
+                if changed:
+                    refresh_platforms(wallet)
+            if plan.get("deposit_until") and plan.get("deposit_key") and _deposit_unsent(plan["deposit_key"]):
+                plan["deposit_until"] = 0
+            if (plan.get("deposit_until") or 0) <= t:
+                for k in ("deposit_until", "deposit_from", "deposit_key"):
+                    plan.pop(k, None)
             if any(a <= t for a in plan.get("at") or []):
                 plan["at"] = [a for a in plan["at"] if a > t]
                 refresh_platforms(wallet)
-            if not plan.get("at"):
+            if (not plan.get("deposit_until") and not plan.get("at")) or fails >= BALANCE_FAILS:
                 try:
                     os.remove(_watch_path(wallet))
                 except OSError:
                     pass
                 return
             _write_watch(wallet, plan)
-        # Wake each minute at most, to pick up an expiry a later sale added.
-        sleep(max(1, min(60, min(plan["at"]) - now())))
+        age = now() - started
+        if plan.get("deposit_until"):
+            pace = next(p for until, p in BALANCE_PACE if until is None or age < until)
+        else:
+            # Only settlements left: sleep to the next, waking each minute to pick up a later addition.
+            pace = max(1, min(60, min(plan["at"]) - now()))
+        sleep(pace)
 
 
 def _after(args, code, out):
-    """Once an approved action is final (or may have acted), refresh the row: never on a replay or
-    while a card waits."""
+    """The background run's approved sale is final (or may have sold): refresh the row, which no chat
+    command will. Never on a replay or while a card waits."""
     out = out or {}
     if getattr(args, "op", None) not in BALANCE_OPS or code not in (0, 3):
         return
     if out.get("waiting_for") or out.get("already_done") or (code == 0 and not out):
         return
     try:
-        balance_changed(wallet_of_owner())
+        refresh_platforms(wallet_of_owner(), SETTLE_SEC)
     except (Refused, Unreadable, OSError, ValueError):
         pass
 
@@ -1200,7 +1213,6 @@ def serve(run, args, anomaly, show=None):
         code, out, why, _ = _attempt(run, args, anomaly)
     if code == 0 and key and out.get("waiting_for"):
         out = watch(out, key)
-    _after(args, code, out)
     print((show or (lambda o: json.dumps(o, indent=2, ensure_ascii=False)))(envelope(code, out, why)))
     if why:
         print(why, file=sys.stderr)

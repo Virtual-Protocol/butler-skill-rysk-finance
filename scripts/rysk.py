@@ -416,6 +416,7 @@ def deposit(args):
                         "locks it." % (text, taker)}
     if not args.dry_run:
         out["trade"] = rail.file_trade(argv)
+        rail.watch_balance(wallet, deposit=True, usdc=held / 10 ** rail.USDC_DECIMALS, deposit_key=args.idempotency_key)
     return out
 
 
@@ -475,6 +476,7 @@ def ready(args):
     except Refused as exc:
         return {**base, "status": "waiting_funds", "reason": str(exc)}
     trade = rail.file_trade(argv)
+    rail.watch_balance(wallet, deposit=True, usdc=held / 10 ** rail.USDC_DECIMALS, deposit_key=dep_key)
     rail.save_approval({"key": dep_key, "status": "filed", "payload": {"amount": amount}, "rows": [],
                         "expires_sec": int(time.time()) + 3600, "trade": trade})
     return {**base, "status": "depositing", "deposit_key": dep_key, "deposit_usd": amount}
@@ -483,15 +485,16 @@ def ready(args):
 def account_cmd(args):
     wallet = rail.wallet_of_owner()
     view = account.read_account(wallet)
-    rail.account_read(wallet, view)
+    rail.note_expiries(wallet, view)
     return {"venue": "rysk", "name": "Rysk", "site": "https://app.rysk.finance", "wallet": wallet,
             "selling": {"available": ACCOUNT_SIGNING, "why": None if ACCOUNT_SIGNING else SIGNING_OFF},
             "account": view, "lines": account.lines(view)}
 
 
 def watch_balance(argv):
-    """The background run that refreshes the row after each put's expiry (rail.watch_balance)."""
-    rail.balance_watch_loop(rail.checksummed(argv[argv.index("--wallet") + 1]))
+    """The background run that follows a deposit and each put's settlement (rail.watch_balance)."""
+    wallet = rail.checksummed(argv[argv.index("--wallet") + 1])
+    rail.balance_watch_loop(wallet, lambda: account.read_account(wallet))
     return 0
 
 

@@ -115,8 +115,22 @@ and no server row or route is touched.
 `scripts/portfolio.py` (`portfolio/v1`, keyless, no `bevo-*`): `valueUsd` is each unsettled put
 at the outcome it would settle to (settlement price once Rysk has one, spot before), as
 the old rail's worth; free HyperEVM USDC is left out (the wallet view counts it). Never
-sold on Rysk: `not_used`. Refreshed 15 s after a sale, when `account` sees a put settle, and 1 h
-and 6 h after each held put's expiry (one background run per wallet). State ages out after 90 days.
+sold on Rysk: `not_used`.
+
+Between hourly syncs the Butler refreshes the row itself, 8 s after a chat command or a duty's
+note that runs this skill. What it cannot see happens after the command returned, and only that is
+refreshed here (`bevo-platforms sync --venue rysk-finance --wallet <wallet>`, in the background,
+never failing the command):
+
+- the background run that carries out an approved sale, 15 s after it is done (or may have sold:
+  exit 3), once Rysk lists it. Never on a replay.
+- one balance watcher per wallet, its baseline in memory: a deposit until it lands in the HyperEVM
+  account (against the USDC held when it was filed, so one that lands before the first read still
+  refreshes; no longer once its card is turned down, at most 2 hours), and once 1 h and 6 h after
+  each held put's expiry (registered by sales and by every `account` read).
+
+Outside a Butler (no `bevo-platforms` on `PATH`) nothing is run. Its only file is the watcher's
+plan, removed when it stops.
 
 ## Testing
 
