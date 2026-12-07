@@ -88,6 +88,25 @@ class Money(unittest.TestCase):
         self.assertIn("1.967598 USDC free", out["error"]["message"])
         self.assertEqual(self.trades(), [])
 
+    def test_a_chat_never_acts_for_another_wallet(self):
+        for argv in (["deposit", "--amount", "25"], ["withdraw", "--all"], ["ready", "--collateral", "700"],
+                     ["open", "--instrument", "ETH-11DEC26-1400-P", "--size", "0.5", "--min-premium", "9",
+                      "--max-collateral", "700"]):
+            code, out = run(*argv, "--idempotency-key", "k", "--wallet", fakes.MAKER)
+            self.assertEqual(code, 2, argv)
+            self.assertIn("only inside that wallet's own duty", out["error"]["message"])
+        self.assertEqual(self.w.commands, [])
+        code, out = run("account", "--wallet", fakes.MAKER)
+        self.assertEqual(code, 0)
+        self.assertEqual(out["account"]["account"], fakes.rail.smart_account(fakes.MAKER))
+
+    def test_the_main_wallet_reads_and_acts_for_the_same_hyperevm_account_the_old_rail_used(self):
+        code, out = run("account")
+        # The old rail's taker is the main wallet's HyperEVM account too; bevo-read me names it.
+        self.assertEqual(out["account"]["account"], TAKER)
+        run("deposit", "--amount", "25", "--idempotency-key", "d")
+        self.assertNotIn("--recipient", self.trades()[0])
+
     def test_ready_answers_ready_when_the_collateral_is_there(self):
         code, out = run("ready", "--collateral", "700", "--idempotency-key", "svc-1:setup", "--wallet", OWNER,
                         "--auto-execute")

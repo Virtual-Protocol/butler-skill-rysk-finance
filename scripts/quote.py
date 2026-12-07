@@ -264,7 +264,7 @@ def build_quote(underlying, collateral_usd, tenor="monthly", otm_pct=10.0, delta
     low = index * (1 - BAD_CASE_FALL)
     q = dict(head, **{
         "index_price": round(index, 4), "pct_otm": round((k / index - 1) * 100, 2) if index else None,
-        "size": round(filled, 8), "delta": combo.get("delta"),
+        "size": round(filled, 8), "delta": None if combo.get("delta") is None else round(combo["delta"], 4),
         "premium_usd": round(premium, 2), "fee_usd": None if fee is None else round(fee, 2),
         "net_premium_usd": net, "min_premium_usd": math.floor(net * MIN_PREMIUM_SHARE * 100 + 1e-6) / 100,
         "premium_per_unit": round(unit, 4),
@@ -354,7 +354,8 @@ def chain(underlying, tenor="monthly", on=None):
         k, index = float(c["strike"]), float(c.get("index") or 0)
         rows.append({"instrument": instrument_name(underlying, c["expiration_timestamp"], k), "expiry": day(
             c["expiration_timestamp"]), "strike": k, "index_price": round(index, 4),
-            "pct_otm": round((k / index - 1) * 100, 2) if index else None, "delta": c.get("delta")})
+            "pct_otm": round((k / index - 1) * 100, 2) if index else None,
+            "delta": None if c.get("delta") is None else round(c["delta"], 4)})
     return rows
 
 

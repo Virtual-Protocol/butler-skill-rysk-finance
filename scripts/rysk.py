@@ -495,6 +495,12 @@ def watch_balance(argv):
     return 0
 
 
+OTHER_WALLET_REFUSAL = (
+    "--wallet acts for another Butler wallet only inside that wallet's own duty (--auto-execute). In a chat "
+    "every card is signed by the owner's main wallet, so nothing was filed: reading it is `account --wallet "
+    "<address>`; a duty's wallet holds Rysk money only in puts, which settle back into that wallet at expiry "
+    "(references/account.md)")
+
 READS = ("markets", "chain", "screen", "minimum", "quote", "ticker", "settlement")
 
 
@@ -538,6 +544,13 @@ def main(argv=None):
         if not rail.ADDRESS.match(args.wallet):
             print(json.dumps({"ok": False, "error": {"code": "refused", "message": "--wallet must be a 0x address"}}))
             print("refused: --wallet must be a 0x address", file=sys.stderr)
+            return 2
+        # In a chat every card is the owner's main wallet's: a deposit into another wallet's account would
+        # leave the main wallet's money where no chat card can take it out, and a sale could never be
+        # signed. Only that wallet's own duty acts for it.
+        if args.op != "account" and not args.auto_execute:
+            print(json.dumps(rail.envelope(2, None, "refused: " + OTHER_WALLET_REFUSAL), indent=2))
+            print("refused: " + OTHER_WALLET_REFUSAL, file=sys.stderr)
             return 2
         rail.WALLET["override"] = args.wallet
     run = {"account": account_cmd, "deposit": deposit, "open": sell, "withdraw": withdraw, "ready": ready}[args.op]
