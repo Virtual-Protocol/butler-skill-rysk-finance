@@ -58,6 +58,8 @@ SIGNING_OFF = ("selling on Rysk is not switched on yet: Rysk takes the sale from
 QUOTE_ATTEMPTS = 3
 #: A quote with less left than this is asked for again rather than raced.
 MIN_QUOTE_SECONDS_LEFT = 10
+#: Where a sale came from is kept past its expiry for as long as its settled notice can still be sent.
+PLACED_FROM_GRACE_SEC = 4 * 86400
 #: A confirm with no answer is looked for in Rysk's positions this long before it is called unknown.
 RECONCILE_SEC, RECONCILE_POLL = 30, 2
 USDC_UNIT = decimal.Decimal("0.000001")
@@ -355,6 +357,7 @@ def execute_sale(key, state):
                "expiry_utc": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(p["expiry_ts"])),
                "tx": tx, "maker": q["maker"], "account": p["taker"],
                "approved": ["%s: %s" % (label, value) for label, value in state["rows"]]}
+        rail.remember_placed_from(p["wallet"], intent["instrument"], int(p["expiry_ts"]) + PLACED_FROM_GRACE_SEC)
         rail.mark_approval(state, "done", outcome=out)
         rail.watch_balance(p["wallet"], expiries=[p["expiry_ts"]])
         return out

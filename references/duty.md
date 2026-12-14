@@ -3,7 +3,7 @@
 A duty that sells (on a condition, on a schedule, a put a week) runs from **its own new
 Butler wallet**, on the owner's yes to its rules. That wallet has its own HyperEVM account,
 and signs its own cards hands-free while the duty is live, so nothing waits on the owner.
-Watching puts to expiry needs no code: `rysk-lifecycle`.
+Watching puts to expiry needs no duty: the portfolio sync tells the owner of each expiry.
 
 Every command takes `--wallet <the duty's wallet> --auto-execute`, and every key the duty
 passes contains `bevo.SERVICE_ID`.
@@ -11,11 +11,11 @@ passes contains `bevo.SERVICE_ID`.
 ## Old options duties
 
 The `options-trading` skill filed duties of its own. Each time `duty_list` is read (SKILL.md
-step 6, or before filing any duty here), settle them first:
+Duty usage, or before filing any duty here), settle them first:
 
 - **`options-lifecycle` and `options-account`**: they only read and report. Delete each with
   `duty_delete`, without asking, and say so in one line ("I removed your old options watcher;
-  rysk-lifecycle does that now"). Then file `rysk-lifecycle` if it is missing.
+  the portfolio sync tells you about expiries now").
 - **Any other options duty, or one with a wallet of its own** (`options-order-manager`, an
   auto-roll, one the owner wrote that runs `acp options`): it may move money. Never delete it
   unasked, and never file a duty here that sells or watches to act on the same Rysk put or the

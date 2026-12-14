@@ -104,9 +104,10 @@ and no server row or route is touched.
 
 ## Duties
 
-- **`rysk-lifecycle`:** one per owner, filed after the first confirmed sale. Reads the main
-  wallet's account and each Butler wallet with a Rysk Platforms row; a heads-up the day before and
-  what Rysk paid back once settled. Moves no money.
+- **No watch duty.** The portfolio sync returns expiry notices for every wallet it reads: a
+  heads-up within a day of a put's expiry and what Rysk paid back once settled (`settled[]`,
+  Rysk's own record), each once, in en, ko and zh, with `placedFrom` when a sale recorded it.
+  The sync skips one a duty reports itself (`REPORTS_OWN_POSITIONS`, `REPORTS_POSITIONS`).
 - **Deleting a duty** (`scripts/venue.py`): `precheck` lists each unsettled put, not closable;
   `withdraw` keeps each with its reason and moves nothing.
 
@@ -136,7 +137,6 @@ plan, removed when it stops.
 
 ```sh
 python3 -B -m unittest discover -s tests
-python3 -B -m unittest discover -s templates/rysk-lifecycle/tests
 BEVO_PY=<the Butler runtime's bevo.py> python3 -B -m unittest test_rail -v   # from tests/
 python3 scripts/validate.py --standalone <this dir>    # from a butler-skills export
 python3 scripts/rysk.py markets
@@ -148,7 +148,7 @@ python3 scripts/portfolio.py --address <wallet>
 
 ## Releasing
 
-1. Bump `version` in `SKILL.md` and add the `CHANGELOG.md` entry. Templates take it.
+1. Bump `version` in `SKILL.md` and add the `CHANGELOG.md` entry.
 2. Merge to `main` and tag `vX.Y.Z`.
 3. In `butler-skills`, point `skills.json` (`rysk-finance`) at the new tag.
 
@@ -167,8 +167,6 @@ scripts/
   quote.py, account.py      quotes and market reads; the account read
   client.py                 Rysk's socket and HTTP API, the Confirmation
   rail.py                   Butler's commands, HyperEVM, EIP-712, the approval card, refreshes
-  portfolio.py              the hourly platforms sync
+  portfolio.py              the hourly platforms sync, and the expiry notices it returns
   venue.py                  a duty wallet's teardown
-templates/
-  rysk-lifecycle/           watch every put to its outcome
 ```

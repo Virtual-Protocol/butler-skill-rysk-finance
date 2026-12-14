@@ -12,4 +12,4 @@ jobs:
       - name: Helper unit tests
         run: python3 -B -m unittest discover -s tests -v
       - name: Template unit tests
-        run: for t in templates/*/; do python3 -B -m unittest discover -s "$t/tests" -v || exit 1; done
+        run: for t in templates/*/; do [ -d "$t" ] || continue; python3 -B -m unittest discover -s "$t/tests" -v || exit 1; done

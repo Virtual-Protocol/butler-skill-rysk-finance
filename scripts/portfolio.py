@@ -9,6 +9,13 @@ option it has sold is public in Rysk's list. `valueUsd` is what sits with Rysk: 
 settled, as the outcome it would settle to (the settlement price once an expired one has it, Rysk's
 spot before). The account's free USDC is left out on purpose: it is the wallet's own HyperEVM balance,
 which Butler's wallet view already counts. A wallet that never sold on Rysk is `not_used`.
+
+A done report also carries `notices`, the events the owner should hear of (a put expiring within a
+day, one Rysk settled, from Rysk's own record of what came back; each with `placedFrom` when the skill
+recorded where it was sold from), and `awakeUntil`, seven hours past the latest expiry held.
+
+With `BEVO_NOTICE_PREVIEW=1` in the environment (a staging chat sync only) the notices are a
+preview: a heads-up for every unexpired put held, and every key prefixed `preview:`.
 """
 import datetime
 import json
@@ -26,6 +33,43 @@ import rail  # noqa: E402
 
 LIMIT = 50
 BOUND = 1e15
+MAX_NOTICES = 10
+HEADS_UP_SECONDS = 24 * 3600
+SETTLED_SPAN_SECONDS = 72 * 3600
+AWAKE_SLACK_SECONDS = 7 * 3600
+SEPARATOR = " · "
+PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+FIGURE = re.compile(r"[0-9$\u20ac\u00a3\u00a5%]")
+
+WORDS = {
+    "en": {
+        "heads_up_above": "{option}: {asset} is at ${spot}, above your ${strike}: if it ends there your {collateral} USDC comes back and you keep the premium · It expires in about {hours} hours.",
+        "heads_up_under": "{option}: {asset} is at ${spot}, under your ${strike}: if it ends there Rysk delivers {size} {asset} to you at ${strike} each, which you agreed to buy · It expires in about {hours} hours.",
+        "settled_assigned": "{option}: Rysk settled it below the strike · It delivered {received} to your HyperEVM account · It is yours to keep; I will only sell it if you ask.",
+        "settled_kept": "{option}: it expired above the strike · Rysk paid back {received} to your HyperEVM account · You kept the premium.",
+    },
+    "ko": {
+        "heads_up_above": "{option}: {asset} 가격 ${spot}, 행사가 ${strike}보다 높아요. 이대로 끝나면 담보 {collateral} USDC가 돌아오고 프리미엄도 그대로 가져가요 · 약 {hours}시간 뒤 만기돼요.",
+        "heads_up_under": "{option}: {asset} 가격 ${spot}, 행사가 ${strike}보다 낮아요. 이대로 끝나면 사기로 한 {size} {asset} 물량을 Rysk가 개당 ${strike}에 전달해요 · 약 {hours}시간 뒤 만기돼요.",
+        "settled_assigned": "{option}: Rysk가 행사가 아래에서 결제했어요 · HyperEVM 계정으로 전달된 자산: {received} · 그대로 보유하시면 되고, 요청하실 때만 팔게요.",
+        "settled_kept": "{option}: 행사가 위에서 만기됐어요 · Rysk가 HyperEVM 계정으로 돌려준 금액: {received} · 프리미엄은 그대로 가져가요.",
+    },
+    "zh": {
+        "heads_up_above": "{option}：{asset} 现价 ${spot}，高于你的行权价 ${strike}：若在此到期，你的 {collateral} USDC 将退回，权利金也归你 · 约 {hours} 小时后到期。",
+        "heads_up_under": "{option}：{asset} 现价 ${spot}，低于你的行权价 ${strike}：若在此到期，Rysk 将按每个 ${strike} 向你交付 {size} {asset}，这是你同意买入的 · 约 {hours} 小时后到期。",
+        "settled_assigned": "{option}：Rysk 已在行权价下方结算 · 已向你的 HyperEVM 账户交付 {received} · 这些资产归你所有；只有你要求时我才会卖出。",
+        "settled_kept": "{option}：已在行权价上方到期 · Rysk 已向你的 HyperEVM 账户退回 {received} · 你保留了权利金。",
+    },
+}
+
+PUSH = {
+    "expiring": {"en": "Your {asset} option on Rysk expires within a day",
+                 "ko": "Rysk의 {asset} 옵션이 하루 안에 만기돼요",
+                 "zh": "你在 Rysk 的 {asset} 期权将在一天内到期"},
+    "settled": {"en": "Your {asset} option on Rysk has settled",
+                "ko": "Rysk의 {asset} 옵션이 결제됐어요",
+                "zh": "你在 Rysk 的 {asset} 期权已结算"},
+}
 
 
 class Failure(Exception):
@@ -71,6 +115,99 @@ def to_portfolio(wallet, view, as_of=None):
             "positions": [_position(p) for p in view["positions"]][:LIMIT], "orders": None}
 
 
+def shown(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return str(value)
+    if float(value).is_integer():
+        return format(int(value), ",")
+    return format(round(value, 2), ",")
+
+
+def fill(template, values):
+    parts = []
+    for part in template.split(SEPARATOR):
+        if any(values.get(name) in (None, "") for name in PLACEHOLDER.findall(part)):
+            continue
+        text = PLACEHOLDER.sub(lambda m: shown(values[m.group(1)]), part).strip()
+        if text:
+            parts.append(text)
+    return SEPARATOR.join(parts)
+
+
+def money(number):
+    return format(round(float(number), 2), ",.2f")
+
+
+def amount(number):
+    n = float(number)
+    return format(round(n, 2 if n < 100 else 0), ",.2f" if n < 100 else ",.0f")
+
+
+def fmt(number, places=8):
+    return ("%.*f" % (places, float(number))).rstrip("0").rstrip(".")
+
+
+def heads_up_of(p, spot, now):
+    size = abs(p["size"])
+    v = {"option": p["instrument"], "asset": p["underlying"], "spot": amount(spot), "strike": amount(p["strike"]),
+         "hours": round(max(0, p["expirySec"] - now) / 3600.0)}
+    if spot >= p["strike"]:
+        return "heads_up_above", {**v, "collateral": money(p["strike"] * size)}
+    return "heads_up_under", {**v, "size": fmt(size)}
+
+
+def outcome_of(s):
+    received = " + ".join("%s %s" % (fmt(r["amount"], 6), r["symbol"]) for r in s.get("received") or []) or None
+    return ("settled_assigned" if s.get("assigned") else "settled_kept"), {"option": s["instrument"],
+                                                                         "received": received}
+
+
+def notice(key, subject, kind, name, values, expires, placed=None):
+    text = {lang: fill(WORDS[lang][name], values) for lang in WORDS}
+    push = {lang: fill(line, values) for lang, line in PUSH[kind].items()}
+    if not all(text.values()):
+        return None
+    if not all(push.values()) or any(FIGURE.search(line) for line in push.values()):
+        push = None
+    out = {"key": key[:80], "subject": subject[:120], "text": text, "push": push, "expiresAt": _iso(expires)}
+    source = placed(subject) if placed else None
+    if source:
+        out["placedFrom"] = source
+    return out
+
+
+def notices_of(view, now, preview=False, placed=None):
+    """(notices, awakeUntil) for what the account holds and what Rysk settled. A heads-up takes the
+    put's own `spotUsd` (none: no heads-up); an outcome is Rysk's record of what came back, never a
+    guess from a price. `placed` maps an option to where it was sold from, or None. `preview` widens
+    the heads-up to any unexpired put and prefixes every key with `preview:`."""
+    out = {}
+    prefix = "preview:" if preview else ""
+    held = sorted(view.get("positions") or [], key=lambda p: p["expirySec"])
+    for p in held:
+        left = p["expirySec"] - now
+        if left <= 0 or (not preview and left > HEADS_UP_SECONDS) or not p.get("spotUsd"):
+            continue
+        name, values = heads_up_of(p, float(p["spotUsd"]), now)
+        n = notice("%sexpiring:%s" % (prefix, p["instrument"]), p["instrument"], "expiring", name,
+                   {**values, "asset": p["underlying"]}, p["expirySec"], placed)
+        if n:
+            out[n["key"]] = n
+    for s in view.get("settled") or []:
+        expiry = int(s.get("expirySec") or 0)
+        if not expiry or not 0 <= now - expiry <= SETTLED_SPAN_SECONDS:
+            continue
+        name, values = outcome_of(s)
+        values["asset"] = str(s["instrument"]).split("-")[0]
+        n = notice("%ssettled:%s" % (prefix, s["instrument"]), s["instrument"], "settled", name, values,
+                   expiry + SETTLED_SPAN_SECONDS, placed)
+        if n:
+            out[n["key"]] = n
+    notices = sorted(out.values(), key=lambda n: n["expiresAt"])[:MAX_NOTICES]
+    latest = max((p["expirySec"] + AWAKE_SLACK_SECONDS for p in held if p.get("expirySec")), default=None)
+    return notices, None if latest is None else _iso(latest)
+
+
 def read(address):
     try:
         view = account.read_account(address, with_balance=False)
@@ -81,7 +218,11 @@ def read(address):
         raise Failure("VENUE_DOWN", text[:200])
     if not view["exists"]:
         return {"ok": True, "status": "not_used"}
-    return {"ok": True, "status": "done", "data": to_portfolio(address, view)}
+    now = time.time()
+    notices, awake = notices_of(view, now, os.environ.get("BEVO_NOTICE_PREVIEW") == "1",
+                                lambda subject: rail.placed_from_of(address, subject))
+    return {"ok": True, "status": "done", "data": to_portfolio(address, view, as_of=_iso(now)),
+            "notices": notices, "awakeUntil": awake}
 
 
 def _args(argv):

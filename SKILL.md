@@ -2,7 +2,7 @@
 name: rysk-finance
 description: Cash-secured puts on Rysk (HyperEVM), only when the owner names Rysk - sell a put for income, settled in the asset itself; deposit, check, withdraw. No venue named is not this.
 version: 0.1.0
-metadata: {"butler":{"moneyMoving":true,"keywords":["rysk","rysk finance","rysk.finance","rysk options","options on rysk","sell a put on rysk","rysk put","cash secured put on rysk","my rysk account","my rysk positions","rysk balance","deposit to rysk","deposit into rysk","withdraw from rysk","what does rysk list","rysk settlement","did my rysk put get assigned"],"requires":{"bins":["python3","bevo-read","bevo-wallet","acp"]},"venue":{"id":"rysk-finance","precheck":["python3","scripts/venue.py","precheck"],"withdraw":["python3","scripts/venue.py","withdraw"]},"portfolio":{"script":"scripts/portfolio.py","site":"https://app.rysk.finance","name":"Rysk","chains":["evm"],"icon":"assets/icon.png"},"templates":["rysk-lifecycle"]}}
+metadata: {"butler":{"moneyMoving":true,"keywords":["rysk","rysk finance","rysk.finance","rysk options","options on rysk","sell a put on rysk","rysk put","cash secured put on rysk","my rysk account","my rysk positions","rysk balance","deposit to rysk","deposit into rysk","withdraw from rysk","what does rysk list","rysk settlement","did my rysk put get assigned"],"requires":{"bins":["python3","bevo-read","bevo-wallet","acp"]},"venue":{"id":"rysk-finance","precheck":["python3","scripts/venue.py","precheck"],"withdraw":["python3","scripts/venue.py","withdraw"]},"portfolio":{"script":"scripts/portfolio.py","site":"https://app.rysk.finance","name":"Rysk","chains":["evm"],"icon":"assets/icon.png"}}}
 ---
 
 ## When to use
@@ -107,9 +107,7 @@ nothing this turn.
    is this exact put and pays at least the floor after Rysk's fee. Never poll. Asked later,
    run **the same command again**: `filled_size`, `avg_price`, `net_usd`, `fee_usd`,
    `collateral_usdc`, `expiry_utc`. Exit 2: nothing sold; its reason as written. Exit 3: it
-   may have sold: never re-run; read step 1, tell them. Once a sale's card is filed, in that
-   turn, unasked: `duty_list`; no `rysk-lifecycle`: file it, `params` only
-   `RYSK_SCRIPTS`, `movesFunds: false`.
+   may have sold: never re-run; read step 1, tell them.
 
 7. [FIXED] Withdraw only when asked: `--amount` at most this turn's `account.usdc`, or
    `--all` for all of it ("everything", "all my money"); never both. It moves USDC from
@@ -128,15 +126,17 @@ nothing this turn.
 
 ### Portfolio
 
-`scripts/portfolio.py` is Butler's Platforms sync, never chat: in chat it is `account`.
+`scripts/portfolio.py` is Butler's Platforms sync, never chat: in chat it is `account`. It
+returns expiry notices: a heads-up within a day, and what Rysk paid back once settled, for
+every wallet, a duty's own too; nothing is filed for them.
 
 ### Duty usage
 
-Watch every put to its outcome: `rysk-lifecycle`, when `recipe_search` finds it, no code;
-`RYSK_SCRIPTS` is what `echo "${BEVO_SKILLS_DIR:-$HOME/skills}/rysk-finance/scripts"`
-prints. Old `options-trading` duties are settled first (`references/duty.md` § Old options
-duties). A duty that sells (a condition, a schedule, a weekly put): read `references/duty.md`
-first. Its own new wallet, on the owner's yes to its rules; then no cards.
+In the turn a sale's card is filed, unasked: `duty_list`, settling old `options-*` duties
+first (`references/duty.md` § Old options duties). Nothing is filed to watch a put: the
+portfolio sync tells the owner of its expiry. A duty that sells (a condition, a schedule, a
+weekly put): read `references/duty.md` first. Its own new wallet, on the owner's yes to its
+rules; then no cards.
 
 ## Idempotency and retries
 
