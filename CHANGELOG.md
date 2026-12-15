@@ -15,7 +15,7 @@ what Butler's server did for Rysk now done by the skill.
   by the account's own `isValidSignature` before it reaches Rysk.
 - **Selling is always tried, and stops cleanly where the Butler cannot sign as the account.**
   Before any card, `open` has the Butler sign a check as the HyperEVM account
-  (`bevo-wallet sign-typed-data --auto-execute --as-account --hands-free-only`, typed data that
+  (`bevo-wallet sign-typed-data --auto-execute --smart-account --hands-free-only`, typed data that
   approves nothing). Where the Butler would ask first (a chat) it files nothing and the sale answers
   "selling on Rysk from chat isn't available on this Butler yet ... A duty can sell from its own
   wallet". An older Butler, the feature switched off, a refused request or a card instead of a

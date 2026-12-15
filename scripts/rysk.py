@@ -185,7 +185,7 @@ def check_signing(key, wallet, taker):
         raise Refused((ASKS_FIRST % "butlerSendsAsk") + "; nothing was filed")
     typed = rail.signing_check_typed(say(SUMMARY, rail.locale(), "check"), taker,
                                      "%s:signcheck:%s" % (key, os.urandom(4).hex()))
-    result, why = rail.sign_as_account(typed, typed["message"]["key"], say(READING, rail.locale(), "check_purpose"))
+    result, why = rail.sign_as_smart_account(typed, typed["message"]["key"], say(READING, rail.locale(), "check_purpose"))
     if result == "signed":
         rail.note_signing(wallet, True)
         return
@@ -266,7 +266,7 @@ def mismatch(q, p):
 
 def sign_confirmation(typed, key, wallet):
     """The wallet's signature of Rysk's Confirmation as its HyperEVM account, hands-free."""
-    result, why = rail.sign_as_account(typed, key, "Rysk: confirm the put sale you approved")
+    result, why = rail.sign_as_smart_account(typed, key, "Rysk: confirm the put sale you approved")
     if result == "signed":
         return why
     if result == "would_ask":

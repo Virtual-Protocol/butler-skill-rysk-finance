@@ -48,11 +48,11 @@ class Base(unittest.TestCase):
 
 class Gate(Base):
     def test_a_butler_that_cannot_sign_as_the_account_is_refused_before_any_card(self):
-        for mode, said in (("unknown_flag", "unknown option: --as-account"), ("off", "SIGN_TYPE_REFUSED"),
+        for mode, said in (("unknown_flag", "unknown option: --smart-account"), ("off", "SIGN_TYPE_REFUSED"),
                            ("unknown_hands_free", "unknown option: --hands-free-only"),
-                           ("account_off", "ACCOUNT_SIGNING_OFF"), ("fields", "17 fields")):
+                           ("smart_account_off", "SMART_ACCOUNT_SIGNING_OFF"), ("fields", "17 fields")):
             with self.subTest(mode):
-                self.w.as_account = {"*": mode}
+                self.w.smart_account = {"*": mode}
                 self.w.cards = []
                 code, out, err = sell(key="k:" + mode)
                 self.assertEqual(code, 2)
@@ -75,12 +75,12 @@ class Gate(Base):
         self.assertEqual(check["domain"]["chainId"], 999)
         self.assertEqual(check["message"]["account"], TAKER)
         self.assertTrue(check["message"]["key"].startswith(KEY + ":signcheck:"))
-        argv = next(c for c in self.commands("bevo-wallet", "sign-typed-data") if rail.ACCOUNT_SIGN_FLAG in c)
+        argv = next(c for c in self.commands("bevo-wallet", "sign-typed-data") if rail.SMART_ACCOUNT_FLAG in c)
         self.assertIn("--auto-execute", argv)
         self.assertIn(rail.HANDS_FREE_FLAG, argv)
 
     def test_a_check_that_would_ask_from_chat_files_nothing(self):
-        self.w.as_account = {"*": "would_ask"}
+        self.w.smart_account = {"*": "would_ask"}
         code, out, _ = sell()
         self.assertEqual(code, 2)
         message = out["error"]["message"]
@@ -96,8 +96,16 @@ class Gate(Base):
         self.assertIs(out["selling"]["available"], False)
         self.assertIn("from chat", out["selling"]["why"])
 
+    def test_the_reason_code_is_read_from_the_error_text_when_the_answer_has_no_field(self):
+        self.w.smart_account = {"*": "would_ask_no_reason_code"}
+        code, out, _ = sell()
+        self.assertEqual(code, 2)
+        self.assertIn("from chat isn't available", out["error"]["message"])
+        self.assertIn("signatureAsks", out["error"]["message"])
+        self.assertEqual(self.w.cards, [])
+
     def test_a_check_filed_as_a_card_stops_the_sale(self):
-        self.w.as_account = {"*": "card"}
+        self.w.smart_account = {"*": "card"}
         code, out, _ = sell()
         self.assertEqual(code, 2)
         self.assertIn("would ask on a card", out["error"]["message"])
@@ -105,7 +113,7 @@ class Gate(Base):
         self.assertEqual(self.w.cards, [])
 
     def test_a_server_that_cannot_be_reached_is_unread_not_refused(self):
-        self.w.as_account = {"*": "down"}
+        self.w.smart_account = {"*": "down"}
         code, out, _ = sell()
         self.assertEqual(code, 1)
         self.assertEqual(out["error"]["code"], "unreadable")
@@ -114,12 +122,12 @@ class Gate(Base):
     def test_the_account_says_selling_is_unavailable_once_a_sale_found_it(self):
         code, out, _ = run("account")
         self.assertIsNone(out["selling"]["available"])
-        self.w.as_account = {"*": "off"}
+        self.w.smart_account = {"*": "off"}
         sell()
         code, out, _ = run("account")
         self.assertIs(out["selling"]["available"], False)
         self.assertIn("isn't available on this Butler yet", out["selling"]["why"])
-        self.w.as_account = {"*": "signed"}
+        self.w.smart_account = {"*": "signed"}
         self.assertEqual(sell(key="k:again")[0], 0, "a sale always asks again")
         code, out, _ = run("account")
         self.assertIs(out["selling"]["available"], True)
@@ -241,7 +249,7 @@ class CarriesItOut(Base):
         self.assertEqual(req["collateralAsset"].lower(), fakes.USDC)
         sign = self.commands("bevo-wallet", "sign-typed-data")[-1]
         self.assertIn("--auto-execute", sign)
-        self.assertIn(rail.ACCOUNT_SIGN_FLAG, sign)
+        self.assertIn(rail.SMART_ACCOUNT_FLAG, sign)
         self.assertEqual(json.loads(sign[sign.index("--data") + 1])["primaryType"], "Confirmation",
                          "the typed data goes as it is: the Butler wraps it for the account, never the skill")
         self.assertEqual(sign[sign.index("--chain-id") + 1], "999")
@@ -308,7 +316,7 @@ class CarriesItOut(Base):
         self.assertEqual(self.w.requests, [])
 
     def test_a_confirmation_the_butler_will_not_sign_sells_nothing(self):
-        self.w.as_account = {"SigningCheck": "signed", "Confirmation": "fields"}
+        self.w.smart_account = {"SigningCheck": "signed", "Confirmation": "fields"}
         self.approved()
         code, out, _ = sell()
         self.assertEqual(code, 2)
@@ -320,7 +328,7 @@ class CarriesItOut(Base):
         self.assertIn("never filed again", out["error"]["message"])
 
     def test_a_confirmation_that_would_ask_sells_nothing_and_files_nothing(self):
-        self.w.as_account = {"SigningCheck": "signed", "Confirmation": "would_ask"}
+        self.w.smart_account = {"SigningCheck": "signed", "Confirmation": "would_ask"}
         self.approved()
         code, out, _ = sell()
         self.assertEqual(code, 2)
@@ -333,7 +341,7 @@ class CarriesItOut(Base):
         self.assertTrue(all(rail.HANDS_FREE_FLAG in c for c in confirm))
 
     def test_a_confirmation_filed_as_a_card_sells_nothing(self):
-        self.w.as_account = {"SigningCheck": "signed", "Confirmation": "card"}
+        self.w.smart_account = {"SigningCheck": "signed", "Confirmation": "card"}
         self.approved()
         code, out, _ = sell()
         self.assertEqual(code, 2)

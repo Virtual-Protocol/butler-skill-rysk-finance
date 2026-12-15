@@ -21,7 +21,7 @@ itself. **Butler's server holds no Rysk code on this path.** The rails it uses a
 | --- | --- |
 | `bevo-read me`, `assets`, `request` | the wallet and locale, stablecoins to deposit, a card's outcome |
 | `acp trade` | deposit (Base to the HyperEVM account) and withdraw (back to Base) |
-| `bevo-wallet sign-typed-data` | the owner's approval card (`VenueAction`); with `--as-account --hands-free-only`, a check and Rysk's `Confirmation`, hands-free, as the HyperEVM account |
+| `bevo-wallet sign-typed-data` | the owner's approval card (`VenueAction`); with `--smart-account --hands-free-only`, a check and Rysk's `Confirmation`, hands-free, as the HyperEVM account |
 | `bevo-wallet send-transaction` | the USDC allowance to Rysk's margin pool, sent from the HyperEVM account |
 | `bevo-wallet signer` | whether the owner set every signature to ask first |
 
@@ -54,7 +54,7 @@ confirm is looked for in Rysk's positions for 30 s, then exit 3, never sent agai
 
 Rysk checks the taker's signature with the smart account's ERC-1271 `isValidSignature`, and a quote
 lives 38 to 60 s, so the `Confirmation` is signed hands-free after the owner approved the sale's
-card. The skill asks `bevo-wallet sign-typed-data --auto-execute --as-account --hands-free-only` with the plain typed
+card. The skill asks `bevo-wallet sign-typed-data --auto-execute --smart-account --hands-free-only` with the plain typed
 data; the Butler signs as the account (it builds any wrapper the account needs: the skill never
 builds or sends an envelope), and the skill still asks the account's `isValidSignature` before
 anything reaches Rysk.
@@ -65,8 +65,8 @@ naming the account and a one-time key, which approves nothing anywhere. With `--
 the Butler never files a card for either signature: where it would ask the owner first (every
 chat does) it answers `SIGN_WOULD_ASK`, and the sale stops with "selling on Rysk from chat isn't
 available on this Butler yet ... A duty can sell from its own wallet", nothing filed. If the Butler
-does not know `--as-account` or `--hands-free-only`, has signing as the account switched off
-(`ACCOUNT_SIGNING_OFF`) or refuses the request (a refused type, a field limit, a validation error),
+does not know `--smart-account` or `--hands-free-only`, has signing as the account switched off
+(`SMART_ACCOUNT_SIGNING_OFF`) or refuses the request (a refused type, a field limit, a validation error),
 the sale stops there with "selling on Rysk isn't available on this Butler yet" and nothing is
 filed. A server that still files a card despite `--hands-free-only` answers "would ask on a card". An owner who set every
 signature to ask first (`bevo-wallet signer` reason `butlerSendsAsk`) is refused before the check.
@@ -77,7 +77,7 @@ kept a day in `$RYSK_FINANCE_HOME/signing.json`).
 
 ## Open before release
 
-- **Selling needs the Butler to sign as the HyperEVM account** (`--as-account`, behind a flag on
+- **Selling needs the Butler to sign as the HyperEVM account** (`--smart-account`, behind a flag on
   the server, with a field limit that lets `Confirmation`'s 17 fields through). Until it is on, every
   sale answers "isn't available on this Butler yet" before any card (above). Once it is on, sell one
   small put on staging from a chat and from a duty's own wallet, and check the check signs at once.

@@ -572,12 +572,12 @@ def file_signature(argv, what):
 
 
 #: Asks the Butler to sign as the wallet's own HyperEVM smart account (ERC-1271), not as the wallet.
-ACCOUNT_SIGN_FLAG = "--as-account"
+SMART_ACCOUNT_FLAG = "--smart-account"
 #: Asks it to sign only at once: where it would file a card it answers SIGN_WOULD_ASK, nothing filed.
 HANDS_FREE_FLAG = "--hands-free-only"
 
 
-def sign_as_account(typed, key, purpose):
+def sign_as_smart_account(typed, key, purpose):
     """Rysk's taker is the smart account, so its signature is the account's (ERC-1271): the Butler signs
     `typed` as that account, hands-free; the skill sends the typed data as it is, never an envelope.
     ("signed", signature); ("would_ask", reason code) when it would ask on a card first, nothing filed;
@@ -586,7 +586,7 @@ def sign_as_account(typed, key, purpose):
     or one that refuses the request). Raises Unreadable for a failure that may pass (the server
     unreachable)."""
     argv = (["bevo-wallet", "sign-typed-data", "--data", json.dumps(typed), "--chain-id", str(HYPEREVM),
-             "--purpose", purpose[:140], "--idempotency-key", key, "--auto-execute", ACCOUNT_SIGN_FLAG,
+             "--purpose", purpose[:140], "--idempotency-key", key, "--auto-execute", SMART_ACCOUNT_FLAG,
              HANDS_FREE_FLAG] + wallet_flag() + ["--json"])
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=120)
@@ -595,16 +595,18 @@ def sign_as_account(typed, key, purpose):
     body = first_json(done.stdout) or first_json(done.stderr)
     text = (done.stderr or done.stdout or "").strip()
     if body is None:
-        if done.returncode != 0 and (ACCOUNT_SIGN_FLAG in text or HANDS_FREE_FLAG in text):
+        if done.returncode != 0 and (SMART_ACCOUNT_FLAG in text or HANDS_FREE_FLAG in text):
             return "refused", text[:200]
         raise Unreadable("bevo-wallet sign-typed-data failed: %s" % (text[:300] or "no answer"))
     status = body.get("status")
     if done.returncode == 0 and body.get("signature") and status in ("signed", "executed"):
         return "signed", body["signature"]
     if body.get("code") == "SIGN_WOULD_ASK":
-        # The runtime's JSON keeps the server's error, which names the reason code in brackets.
+        if isinstance(body.get("reasonCode"), str) and body["reasonCode"]:
+            return "would_ask", body["reasonCode"]
+        # An older runtime drops reasonCode from its JSON; the server's error names it in brackets.
         found = re.search(r"\((\w+)\)", str(body.get("error") or ""))
-        return "would_ask", body.get("reasonCode") or (found.group(1) if found else "it would ask first")
+        return "would_ask", found.group(1) if found else "it would ask first"
     if status in ("manual_signing_required", "pending_approval", "manual") or body.get("asked"):
         return "card", "it filed a card instead of signing at once"
     http = body.get("httpStatus")

@@ -102,7 +102,7 @@ class World:
         self.locale = "en"
         self.signer = {"signerWallet": OWNER, "walletScope": "main", "approval": "auto", "reasonCode": None}
         self.cards = []
-        self.as_account = {"*": "signed"}
+        self.smart_account = {"*": "signed"}
         self.account_signs = []
         self.commands = []
         self.ledger = {}
@@ -194,8 +194,8 @@ class World:
         if head == ["bevo-wallet", "sign-typed-data"]:
             typed = json.loads(self.flag(argv, "--data"))
             key = self.flag(argv, "--idempotency-key")
-            if "--as-account" in argv:
-                return self.sign_as_account(typed, key)
+            if "--smart-account" in argv:
+                return self.sign_as_smart_account(typed, key)
             if typed["primaryType"] == "Confirmation":
                 raise AssertionError("a Confirmation is signed only as the account")
             self.ledger[key] = {"approvalStatus": "pending", "approvalId": 7}
@@ -214,30 +214,33 @@ class World:
         raise AssertionError("unexpected command %s" % argv)
 
     #: How the Butler answers a signature as the smart account, per primary type ("*" for any).
-    ACCOUNT_ANSWERS = {
+    SMART_ACCOUNT_ANSWERS = {
         "signed": None,
         "unknown_flag": (1, {"status": "refused", "ok": False, "code": "VALIDATION_ERROR",
-                             "error": "unknown option: --as-account"}),
+                             "error": "unknown option: --smart-account"}),
         "off": (1, {"status": "refused", "ok": False, "code": "SIGN_TYPE_REFUSED", "httpStatus": 403,
                     "error": "signing as the smart account is not enabled"}),
         "fields": (1, {"status": "refused", "ok": False, "code": "VALIDATION_ERROR", "httpStatus": 400,
                        "error": "Confirmation has 17 fields, at most 12"}),
         "unknown_hands_free": (1, {"status": "refused", "ok": False, "code": "VALIDATION_ERROR",
                                    "error": "unknown option: --hands-free-only"}),
-        "account_off": (1, {"status": "refused", "ok": False, "code": "ACCOUNT_SIGNING_OFF", "httpStatus": 403,
+        "smart_account_off": (1, {"status": "refused", "ok": False, "code": "SMART_ACCOUNT_SIGNING_OFF", "httpStatus": 403,
                             "error": "signing as the smart account is not enabled"}),
         "would_ask": (1, {"status": "conflict", "ok": False, "code": "SIGN_WOULD_ASK", "httpStatus": 409,
-                          "error": "this would ask the owner first (signatureAsks); nothing was filed"}),
+                          "reasonCode": "signatureAsks", "error": "this would ask the owner first; nothing was filed"}),
+        # A runtime whose JSON answer drops reasonCode: only the error text names it.
+        "would_ask_no_reason_code": (1, {"status": "conflict", "ok": False, "code": "SIGN_WOULD_ASK", "httpStatus": 409,
+                                         "error": "this would ask the owner first (signatureAsks); nothing was filed"}),
         # A server that does not know --hands-free-only files the card anyway.
         "card": (0, {"status": "manual_signing_required", "ok": True, "asked": True, "approvalId": 11}),
         "down": (1, {"status": "refused", "ok": False, "code": "HTTP_503", "httpStatus": 503, "error": "HTTP 503"}),
     }
 
-    def sign_as_account(self, typed, key):
+    def sign_as_smart_account(self, typed, key):
         self.account_signs.append(typed)
-        mode = self.as_account.get(typed["primaryType"], self.as_account.get("*", "signed"))
+        mode = self.smart_account.get(typed["primaryType"], self.smart_account.get("*", "signed"))
         if mode != "signed":
-            code, body = self.ACCOUNT_ANSWERS[mode]
+            code, body = self.SMART_ACCOUNT_ANSWERS[mode]
             return code, json.dumps({"idempotencyKey": key, **body})
         digest = rail.typed_digest(typed)
         return {"status": "signed", "signature": rail.sign_digest(self.owner_key, digest), "idempotencyKey": key}
