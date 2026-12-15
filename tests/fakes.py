@@ -33,6 +33,14 @@ MAKER = "0x418e14e4d34add3c23d2be1c11e6b02e628ae6dd"
 NOW = 1796633100
 EXPIRY = 1796976000  # 11DEC26 08:00 UTC
 EXPIRY2 = 1798185600  # 25DEC26
+#: The fixtures are dated (NOW, 11DEC26): every test runs on a clock that starts at NOW and ticks at
+#: the real pace, so the code's time.time() and the fixtures agree whatever the date.
+real_time = time.time
+_STARTED = real_time()
+
+
+def clock():
+    return NOW + (real_time() - _STARTED)
 
 
 def combo(strike, delta, expiry=EXPIRY, label="11DEC26", index=1502.0):
@@ -216,6 +224,7 @@ class World:
     def install(self, home=None):
         stack = contextlib.ExitStack()
         home = home or stack.enter_context(tempfile.TemporaryDirectory())
+        stack.enter_context(mock.patch.object(time, "time", clock))
         stack.enter_context(mock.patch.object(rail, "STATE_DIR", home))
         stack.enter_context(mock.patch.object(client, "_call", self.call))
         stack.enter_context(mock.patch.object(client, "http", self.http))

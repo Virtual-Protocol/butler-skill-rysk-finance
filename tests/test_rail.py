@@ -171,7 +171,7 @@ class State(unittest.TestCase):
         with w.install():
             rail.save_approval({"key": "old", "status": "done", "payload": {}})
             rail.save_approval({"key": "busy", "status": "executing", "payload": {}})
-            rail.prune_state(now=__import__("time").time() + rail.STATE_KEEP_SEC + 10)
+            rail.prune_state(now=fakes.real_time() + rail.STATE_KEEP_SEC + 10)  # file times are real
             self.assertIsNone(rail.load_approval("old"))
             self.assertIsNotNone(rail.load_approval("busy"))
 

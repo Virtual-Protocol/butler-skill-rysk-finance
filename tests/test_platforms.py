@@ -61,7 +61,6 @@ class Base(unittest.TestCase):
 
 
 class Refresh(Base):
-    @mock.patch("time.time", lambda: float(fakes.NOW))  # the fixture expiry is in the future
     def test_a_chat_command_leaves_the_refresh_to_the_butler(self):
         self.assertEqual(self.run_cli(*OPEN), 0)
         self.approve()
@@ -92,7 +91,6 @@ class Refresh(Base):
         self.assertEqual(self.background(*OPEN), 2)
         self.assertEqual(self.syncs(), [])
 
-    @mock.patch("time.time", lambda: float(fakes.NOW))  # the fixture expiry is in the future
     def test_an_account_read_only_registers_each_expiry(self):
         row = fakes.position_row(strike=1400, quantity=0.5, expiry=fakes.EXPIRY, status="", address=fakes.UETH,
                                  collateral_back=0)

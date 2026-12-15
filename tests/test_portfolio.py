@@ -128,7 +128,6 @@ class Account(unittest.TestCase):
     def tearDown(self):
         self.stack.close()
 
-    @mock.patch("time.time", lambda: float(fakes.NOW))  # the fixture expiry is in the future
     def test_the_account_lists_open_and_recently_settled_puts(self):
         self.w.positions[TAKER.lower()] = [
             open_put(),
