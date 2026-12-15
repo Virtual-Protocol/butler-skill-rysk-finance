@@ -97,6 +97,7 @@ def _position(p):
         outcome = round(size * min(p["strike"], p["spotUsd"]), 2)
     details = [("Strike", account.dollars(p["strike"])), ("Expires", account.day(p["expirySec"])),
                ("Kind", "put" if p["type"] == "P" else "call"), ("Received", account.money(p["costUsd"])),
+               ("APR", "%s%%" % format(p["aprPct"], ".2f") if p.get("aprPct") is not None else None),
                ("Collateral", account.money(p["collateralUsd"]) if p["collateralUsd"] is not None else None),
                ("Settles", "physically: the asset if it ends below the strike")]
     return {"id": str(p["instrument"])[:120], "market": str(p["instrument"])[:120], "outcome": None,

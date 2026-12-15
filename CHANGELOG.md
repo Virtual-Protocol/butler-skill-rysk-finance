@@ -46,6 +46,9 @@ what Butler's server did for Rysk now done by the skill.
 - `--wallet` acts for another Butler wallet only inside that wallet's own duty; a chat reads it.
 - **`scripts/portfolio.py`** answers the platforms sync keylessly; **`scripts/venue.py`** lists
   unsettled puts at teardown and moves nothing.
+- **Each sale on the Platforms row carries its APR** (`APR`, e.g. `20.87%`): Rysk's own `apr` on the
+  position, else the premium over the collateral a year from the sale to expiry, as Rysk works it
+  out. Simple, not compounded, and fixed at the sale; it leaves out what assignment would cost.
 - **The Platforms row is refreshed for what the Butler cannot see.** The Butler syncs 8 s after a
   chat command or a duty note that runs this skill; the skill adds the background run that carries
   out an approved sale (15 s after, once Rysk lists it) and a balance watcher per wallet for a

@@ -58,6 +58,24 @@ def settled(row):
     return row.get("status") == "SETTLED"
 
 
+def apr_of(row):
+    """The sale's APR in percent: Rysk's own `apr`, else the premium over the collateral a year, from
+    the sale to expiry, which is how Rysk works it out. Simple, not compounded; None for a call."""
+    apr = row.get("apr")
+    try:
+        apr = float(apr)
+        if apr == apr and 0 <= apr < 1e6:
+            return round(apr, 2)
+    except (TypeError, ValueError):
+        pass
+    strike = int(row.get("strike") or 0) / E18
+    size = int(row.get("quantity") or 0) / E18
+    held = int(row.get("expiry") or 0) - int(row.get("createdAt") or 0)
+    if not row.get("isPut") or strike <= 0 or size <= 0 or held <= 0:
+        return None
+    return round(int(row.get("premium") or 0) / E18 / (strike * size) * 365 * 86400 / held * 100, 2)
+
+
 def position_of(row, assets, now):
     """One put Rysk has not settled yet, in the owner's terms."""
     underlying = underlying_of(row, assets)
@@ -82,7 +100,8 @@ def position_of(row, assets, now):
             "underlying": underlying, "strike": strike, "type": "P" if row.get("isPut") else "C",
             "expirySec": expiry, "size": -size, "sizeUnit": underlying,
             "entryPricePerUnitUsd": round(received / size, 6) if size else None, "costUsd": received,
-            "collateralUsd": round(strike * size, 2) if row.get("isPut") else None, "spotUsd": spot,
+            "collateralUsd": round(strike * size, 2) if row.get("isPut") else None, "aprPct": apr_of(row),
+            "spotUsd": spot,
             "expiresIn": when, "tx": row.get("txHash"), "summary": summary}
 
 

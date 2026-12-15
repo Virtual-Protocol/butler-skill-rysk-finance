@@ -62,6 +62,28 @@ class Portfolio(unittest.TestCase):
         self.assertEqual(p["markPrice"], 1502)
         self.assertIn({"label": "Received", "value": "$9.66"}, p["details"])
 
+    def test_each_sale_shows_rysks_own_apr(self):
+        self.w.positions[TAKER.lower()] = [open_put()]
+        p = sync("--address", OWNER)["data"]["positions"][0]
+        self.assertIn({"label": "APR", "value": "20.87%"}, p["details"])
+        self.assertLessEqual(len(p["details"]), 8)
+
+    def test_without_rysks_apr_it_is_the_premium_over_the_collateral_a_year(self):
+        row = fakes.position_row(status="")
+        for missing in (None, "", "n/a"):
+            row["apr"] = missing
+            # $2.150882 on 10 x $93 = $930, from createdAt to expiry (4.0476 days): 20.86% a year.
+            self.assertEqual(account.apr_of(row), 20.86)
+        row.pop("apr")
+        self.assertEqual(account.apr_of(dict(row, createdAt=row["expiry"])), None)
+        self.assertEqual(account.apr_of(dict(row, isPut=False)), None)
+
+    def test_no_apr_no_row(self):
+        row = dict(open_put(), apr=None, createdAt=0, expiry=0)
+        self.assertIsNone(account.apr_of(row))
+        p = portfolio._position(dict(account.position_of(open_put(), {}, fakes.NOW), aprPct=None))
+        self.assertNotIn("APR", [d["label"] for d in p["details"]])
+
     def test_below_the_strike_it_is_worth_the_asset(self):
         self.w.assets["999"][0]["price"] = str(1300 * 10 ** 18)
         self.w.positions[TAKER.lower()] = [open_put()]

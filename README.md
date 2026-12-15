@@ -152,7 +152,9 @@ and no server row or route is touched.
 
 `scripts/portfolio.py` (`portfolio/v1`, keyless, no `bevo-*`): `valueUsd` is each unsettled put
 at the outcome it would settle to (settlement price once Rysk has one, spot before); free
-HyperEVM USDC is left out (the wallet view counts it). Never sold on Rysk: `not_used`. This sync
+HyperEVM USDC is left out (the wallet view counts it). Each put's `APR` detail is Rysk's own
+`apr` (premium over collateral, a year, from `createdAt` to expiry; checked against a live row),
+worked out the same way when Rysk leaves it out. Never sold on Rysk: `not_used`. This sync
 is the only writer of the `app.rysk.finance` row.
 
 Between hourly syncs the Butler refreshes the row itself, 8 s after a chat command or a duty's
