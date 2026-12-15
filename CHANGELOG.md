@@ -8,6 +8,10 @@ what Butler's server did for Rysk now done by the skill.
 - **One entry point.** `scripts/rysk.py <command>`: reads (`markets`, `chain`, `screen`,
   `minimum`, `quote`, `ticker`, `settlement`), `account`, `open`, `deposit`, `withdraw`,
   `ready`. No `acp options`, no `/options/*` route.
+- **Which wallet signs is said with `--wallet <id>`**, the one flag Butler names a wallet with: a
+  duty's own wallet by the id `bevo-wallet list` gives its address (`bevo-wallet signer` is asked to
+  expect it); a chat names none, and Butler signs with the main wallet. In a duty's run a sale that
+  names no wallet signs nothing.
 - **The taker is the wallet's HyperEVM smart account**, worked out locally (the MAv2 factory's
   CREATE2 address); puts sold earlier through options-trading show with no step on the owner's part.
 - **A sale from chat is one card: Rysk's own `Confirmation`**, signed as the HyperEVM account

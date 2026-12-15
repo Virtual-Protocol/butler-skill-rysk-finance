@@ -88,7 +88,7 @@ class OneCard(Chat):
         self.assertIn(rail.SMART_ACCOUNT_FLAG, argv)
         self.assertNotIn("--hands-free-only", argv)
         self.assertNotIn("--auto-execute", argv)
-        self.assertIn("--main-wallet", argv)
+        self.assertNotIn("--wallet", argv)
         self.assertEqual(argv[argv.index("--chain-id") + 1], "999")
         self.assertTrue(key.startswith(KEY + ":sale:"))
         m = typed["message"]
@@ -292,7 +292,7 @@ class Allowance(Base):
         send = self.commands("bevo-wallet", "send-transaction")[0]
         self.assertEqual(send[send.index("--to") + 1], rail.USDC_HYPEREVM)
         self.assertEqual(send[send.index("--data") + 1], rail.approve_data(client.MARGIN_POOL, 700 * 10 ** 6))
-        self.assertIn("--main-wallet", send)
+        self.assertNotIn("--wallet", send)
         self.assertEqual(self.w.requests, [], "no quote is spent waiting on the allowance")
         self.assertEqual(self.w.cards, [])
         code, out, _ = sell()
@@ -352,6 +352,40 @@ class Allowance(Base):
         self.assertIn("probably be exercised", out["error"]["message"])
         self.assertEqual(self.w.requests, [])
         self.assertEqual(self.w.cards, [])
+
+
+class WalletNaming(Base):
+    """Which wallet signs is said with `--wallet <id>` (Butler names wallets by id or label, never address);
+    a chat names none and the Butler signs with the main wallet."""
+
+    def setUp(self):
+        super().setUp()
+        self.stack.enter_context(mock.patch.dict(rail._WALLET_IDS, clear=True))
+
+    def test_a_duty_names_its_wallet_by_the_id_butler_lists(self):
+        code, out, _ = duty()
+        self.assertEqual(code, 0, out)
+        for argv in self.commands("bevo-wallet", "sign-typed-data") + self.commands("bevo-wallet", "send-transaction"):
+            self.assertEqual(argv[argv.index("--wallet") + 1], fakes.DUTY_WALLET_ID)
+        for argv in self.commands("bevo-wallet", "signer"):
+            self.assertEqual(argv[argv.index("--expect-wallet") + 1], fakes.DUTY_WALLET_ID)
+        self.assertEqual(len(self.commands("bevo-wallet", "list")), 1, "looked up once a run")
+
+    def test_a_wallet_butler_does_not_list_signs_nothing(self):
+        answer = self.w.answer
+        self.stack.enter_context(mock.patch.object(
+            self.w, "answer", lambda argv: {"wallets": []} if argv[:2] == ["bevo-wallet", "list"] else answer(argv)))
+        code, out, _ = duty()
+        self.assertEqual(code, 2, out)
+        self.assertIn("bevo-wallet list", out["error"]["message"])
+        self.assertEqual((self.signs(), self.commands("bevo-wallet", "send-transaction")), ([], []))
+
+    def test_in_a_duty_s_run_a_sale_that_names_no_wallet_signs_nothing(self):
+        self.stack.enter_context(mock.patch.dict(os.environ, {"BEVO_SERVICE_ID": "duty-1"}))
+        code, out, _ = sell()
+        self.assertEqual(code, 2, out)
+        self.assertIn("--wallet", out["error"]["message"])
+        self.assertEqual(self.signs(), [])
 
 
 class Prechecks(Base):
@@ -462,13 +496,14 @@ class Duty(Base):
         self.assertEqual(self.w.cards, [], "no card for the owner")
         self.assertEqual([t["primaryType"] for t in self.w.account_signs], ["Confirmation"], "nothing signed before it")
         for argv, _ in self.account_requests():
-            for flag in ("--auto-execute", "--sign-by-duty-wallet"):
-                self.assertIn(flag, argv)
+            self.assertIn("--auto-execute", argv)
+            self.assertEqual(argv[argv.index("--wallet") + 1], fakes.DUTY_WALLET_ID)
             self.assertNotIn("--reading", argv)
         for argv in self.w.commands:
             self.assertNotIn("--hands-free-only", argv)
         for argv in self.commands("bevo-wallet"):
             self.assertNotIn("--main-wallet", argv)
+            self.assertNotIn("--sign-by-duty-wallet", argv)
         self.assertEqual(len(self.w.confirms), 1)
         self.assertIn("Least premium: $9.00", out["approved"])
         code, again, _ = duty()
@@ -485,7 +520,7 @@ class Duty(Base):
         self.assertEqual(self.w.requests, [], "no quote before the allowance is in")
         send = self.commands("bevo-wallet", "send-transaction")[0]
         self.assertIn("--auto-execute", send)
-        self.assertIn("--sign-by-duty-wallet", send)
+        self.assertEqual(send[send.index("--wallet") + 1], fakes.DUTY_WALLET_ID)
         code, out, _ = duty()
         self.assertEqual(code, 0, out)
         self.assertEqual(out["filled_size"], 0.5)

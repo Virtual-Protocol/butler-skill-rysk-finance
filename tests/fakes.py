@@ -23,6 +23,8 @@ import rail  # noqa: E402
 OWNER_KEY = 0x59C6995E998F97A5A0044966F0945389DC9E86DAE88C7A8412F4603B6B78690D
 OWNER = rail.address_of(OWNER_KEY)
 TAKER = rail.smart_account(OWNER)
+#: The id `bevo-wallet list` gives the duty's own wallet (its address is OWNER's here).
+DUTY_WALLET_ID = "8f0c2a7e-1d3b-4c55-9a61-2f4e7b9d0c11"
 OTHER_KEY = 0x8B3A350CF5C34C9194CA85829A2DF0EC3153BE0318B5E2D3348E872092EDFFBA
 USDC = rail.USDC_HYPEREVM.lower()
 USDT0 = "0xb8ce59fc3717ada4c02eadf9682a9e934f625ebb"
@@ -192,6 +194,9 @@ class World:
             if key not in self.ledger:
                 return 1, json.dumps({"state": "not_found"})
             return self.ledger[key]
+        if head == ["bevo-wallet", "list"]:
+            return {"wallets": [{"walletId": DUTY_WALLET_ID, "label": "rysk-puts", "address": OWNER,
+                                 "chainType": "ethereum", "status": "active", "boundDutyId": "d-1"}]}
         if head == ["bevo-wallet", "signer"]:
             return self.signer
         if head == ["bevo-wallet", "sign-typed-data"]:
@@ -206,7 +211,7 @@ class World:
             return {"status": "manual_signing_required", "approvalId": 7, "idempotencyKey": key}
         if head == ["bevo-wallet", "send-transaction"]:
             key = self.flag(argv, "--idempotency-key")
-            if "--sign-by-duty-wallet" in argv and "--auto-execute" in argv and not self.duty_asks:
+            if self.flag(argv, "--wallet") == DUTY_WALLET_ID and "--auto-execute" in argv and not self.duty_asks:
                 self.ledger[key] = {"approvalStatus": "executed", "response": {"txHash": "0x" + "ce" * 32}}
                 self.allowance[TAKER.lower()] = 10 ** 12
                 return {"status": "executed", "txHash": "0x" + "ce" * 32, "idempotencyKey": key}
@@ -247,7 +252,7 @@ class World:
         if mode != "signed":
             code, body = self.SMART_ACCOUNT_ANSWERS[mode]
             return code, json.dumps({"idempotencyKey": key, **body})
-        duty = "--sign-by-duty-wallet" in argv and "--auto-execute" in argv
+        duty = self.flag(argv, "--wallet") == DUTY_WALLET_ID and "--auto-execute" in argv
         if not duty or self.duty_asks:
             self.ledger[key] = {"approvalStatus": "pending", "approvalId": 12}
             self.cards.append((key, typed, argv))
