@@ -104,8 +104,9 @@ class World:
         self.cards = []
         self.smart_account = {"*": "signed"}
         self.account_signs = []
-        #: Typed data a running duty's own wallet signed at once, not as the account.
-        self.duty_signs = []
+        #: The Butler asks first for the duty's wallet (paused or not armed, or set to ask before sends):
+        #: its signatures and sends with --auto-execute file a card instead, carrying this reason code.
+        self.duty_asks = None
         self.commands = []
         self.ledger = {}
         self.signed_cards = set()
@@ -200,17 +201,18 @@ class World:
                 return self.sign_as_smart_account(typed, key, argv)
             if typed["primaryType"] == "Confirmation":
                 raise AssertionError("a Confirmation is signed only as the account")
-            if "--sign-by-duty-wallet" in argv and "--auto-execute" in argv:
-                self.duty_signs.append(typed)
-                return {"status": "signed", "idempotencyKey": key,
-                        "signature": rail.sign_digest(self.owner_key, rail.typed_digest(typed))}
             self.ledger[key] = {"approvalStatus": "pending", "approvalId": 7}
             self.cards.append((key, typed, argv))
             return {"status": "manual_signing_required", "approvalId": 7, "idempotencyKey": key}
         if head == ["bevo-wallet", "send-transaction"]:
             key = self.flag(argv, "--idempotency-key")
+            if "--sign-by-duty-wallet" in argv and "--auto-execute" in argv and not self.duty_asks:
+                self.ledger[key] = {"approvalStatus": "executed", "response": {"txHash": "0x" + "ce" * 32}}
+                self.allowance[TAKER.lower()] = 10 ** 12
+                return {"status": "executed", "txHash": "0x" + "ce" * 32, "idempotencyKey": key}
             self.ledger[key] = {"approvalStatus": "pending", "approvalId": 8}
-            return {"status": "manual_signing_required", "approvalId": 8, "idempotencyKey": key}
+            return {"status": "manual_signing_required", "approvalId": 8, "idempotencyKey": key,
+                    **({"reasonCode": self.duty_asks} if self.duty_asks else {})}
         if head == ["acp", "trade"]:
             if "--dry-run" in argv:
                 return {"summary": self.preview}
@@ -228,37 +230,29 @@ class World:
                     "error": "signing as the smart account is not enabled"}),
         "fields": (1, {"status": "refused", "ok": False, "code": "VALIDATION_ERROR", "httpStatus": 400,
                        "error": "Confirmation has 17 fields, at most 12"}),
-        "unknown_hands_free": (1, {"status": "refused", "ok": False, "code": "VALIDATION_ERROR",
-                                   "error": "unknown option: --hands-free-only"}),
         "smart_account_off": (1, {"status": "refused", "ok": False, "code": "SMART_ACCOUNT_SIGNING_OFF", "httpStatus": 403,
-                            "error": "signing as the smart account is not enabled"}),
-        "would_ask": (1, {"status": "conflict", "ok": False, "code": "SIGN_WOULD_ASK", "httpStatus": 409,
-                          "reasonCode": "signatureAsks", "error": "this would ask the owner first; nothing was filed"}),
-        # A runtime whose JSON answer drops reasonCode: only the error text names it.
-        "would_ask_no_reason_code": (1, {"status": "conflict", "ok": False, "code": "SIGN_WOULD_ASK", "httpStatus": 409,
-                                         "error": "this would ask the owner first (signatureAsks); nothing was filed"}),
-        # A server that does not know --hands-free-only files the card anyway.
-        "card": (0, {"status": "manual_signing_required", "ok": True, "asked": True, "approvalId": 11}),
+                                  "error": "signing as the smart account is not enabled"}),
+        "refused_with_reason": (1, {"status": "refused", "ok": False, "code": "SIGN_TYPE_REFUSED", "httpStatus": 403,
+                                    "reasonCode": "typeNotAllowed", "error": "this type is not signed"}),
         "down": (1, {"status": "refused", "ok": False, "code": "HTTP_503", "httpStatus": 503, "error": "HTTP 503"}),
         "pending_limit": (1, {"status": "refused", "ok": False, "code": "SIGN_PENDING_LIMIT", "httpStatus": 429,
                               "error": "3 signature cards are already waiting"}),
     }
 
     def sign_as_smart_account(self, typed, key, argv):
-        """As the Butler answers: a running duty's own wallet signs at once; a chat files a card (or, with
-        --hands-free-only, answers that it would ask)."""
+        """As the Butler answers: a running duty's own wallet signs at once unless it asks first for that
+        wallet; a chat files a card."""
         self.account_signs.append(typed)
         mode = self.smart_account.get(typed["primaryType"], self.smart_account.get("*", "signed"))
         if mode != "signed":
             code, body = self.SMART_ACCOUNT_ANSWERS[mode]
             return code, json.dumps({"idempotencyKey": key, **body})
-        if "--sign-by-duty-wallet" not in argv:
-            if "--hands-free-only" in argv:
-                code, body = self.SMART_ACCOUNT_ANSWERS["would_ask"]
-                return code, json.dumps({"idempotencyKey": key, **body})
+        duty = "--sign-by-duty-wallet" in argv and "--auto-execute" in argv
+        if not duty or self.duty_asks:
             self.ledger[key] = {"approvalStatus": "pending", "approvalId": 12}
             self.cards.append((key, typed, argv))
-            return {"status": "manual_signing_required", "approvalId": 12, "idempotencyKey": key}
+            return {"status": "manual_signing_required", "approvalId": 12, "idempotencyKey": key,
+                    **({"reasonCode": self.duty_asks} if duty else {})}
         digest = rail.typed_digest(typed)
         return {"status": "signed", "signature": rail.sign_digest(self.owner_key, digest), "idempotencyKey": key}
 

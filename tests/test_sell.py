@@ -1,6 +1,6 @@
 """`rysk.py open`. From chat: the allowance card when one is needed, then one card, Rysk's own
 `Confirmation` signed as the HyperEVM account, sent only when approved while its price lives. From a
-duty's own wallet: no card, a fresh quote inside the bounds signed hands-free."""
+duty's own wallet: no card, a fresh quote inside the bounds signed at once."""
 import contextlib
 import io
 import json
@@ -86,7 +86,7 @@ class OneCard(Chat):
         self.assertEqual(typed["primaryType"], "Confirmation")
         self.assertEqual(typed["domain"]["verifyingContract"], rail.checksummed(client.VERIFYING_CONTRACT))
         self.assertIn(rail.SMART_ACCOUNT_FLAG, argv)
-        self.assertNotIn(rail.HANDS_FREE_FLAG, argv)
+        self.assertNotIn("--hands-free-only", argv)
         self.assertNotIn("--auto-execute", argv)
         self.assertIn("--main-wallet", argv)
         self.assertEqual(argv[argv.index("--chain-id") + 1], "999")
@@ -392,7 +392,8 @@ class Prechecks(Base):
 class Unavailable(Chat):
     def test_a_butler_that_cannot_sign_as_the_account_files_nothing(self):
         for mode, said in (("unknown_flag", "unknown option: --smart-account"), ("off", "SIGN_TYPE_REFUSED"),
-                           ("smart_account_off", "SMART_ACCOUNT_SIGNING_OFF"), ("fields", "17 fields")):
+                           ("smart_account_off", "SMART_ACCOUNT_SIGNING_OFF"), ("fields", "17 fields"),
+                           ("refused_with_reason", "SIGN_TYPE_REFUSED (typeNotAllowed)")):
             with self.subTest(mode):
                 self.w.smart_account = {"*": mode}
                 code, out, _ = sell(key="k:" + mode)
@@ -431,8 +432,9 @@ class Unavailable(Chat):
 
 
 class Duty(Base):
-    """A running duty's own wallet keeps today's flow: no card. It signs its own approval, a check and
-    the Confirmation hands-free (`--smart-account --hands-free-only`)."""
+    """A running duty's own wallet sells with no card: the Confirmation signed at once as its account
+    (`--smart-account --auto-execute`), nothing signed before it. Where the Butler files a card instead,
+    the duty cannot sell now, and that card's signature is never sent."""
 
     def setUp(self):
         super().setUp()
@@ -441,56 +443,116 @@ class Duty(Base):
     def account_requests(self):
         return [(c, t) for c, t in self.signs() if rail.SMART_ACCOUNT_FLAG in c]
 
-    def test_a_duty_sells_from_its_own_wallet_with_no_card(self):
-        code, out, _ = duty()
-        self.assertEqual(code, 0, out)
-        self.assertEqual(self.w.requests, [], "its first run quotes nothing")
+    def assert_never_sent_late(self, key="duty-1:" + KEY):
+        """The owner approves the card the Butler filed, late; running the duty again sends nothing."""
+        self.w.duty_asks = None
+        if self.w.cards:
+            self.w.sign_card()
+        for k in [k for k in self.w.ledger if k.endswith(":allow")]:
+            self.w.approve_tx(k)
+        code, out, _ = duty(key=key)
+        self.assertEqual(code, 2)
+        self.assertIn("never filed again", out["error"]["message"])
+        self.assertEqual(self.w.confirms, [])
+
+    def test_a_duty_sells_in_one_run_with_no_card(self):
         code, out, _ = duty()
         self.assertEqual(code, 0, out)
         self.assertEqual(out["filled_size"], 0.5)
         self.assertEqual(self.w.cards, [], "no card for the owner")
-        self.assertEqual([t["primaryType"] for t in self.w.duty_signs], ["VenueAction"])
-        self.assertEqual([t["primaryType"] for _, t in self.account_requests()], ["SigningCheck", "Confirmation"])
+        self.assertEqual([t["primaryType"] for t in self.w.account_signs], ["Confirmation"], "nothing signed before it")
         for argv, _ in self.account_requests():
-            for flag in ("--auto-execute", rail.HANDS_FREE_FLAG, "--sign-by-duty-wallet"):
+            for flag in ("--auto-execute", "--sign-by-duty-wallet"):
                 self.assertIn(flag, argv)
             self.assertNotIn("--reading", argv)
+        for argv in self.w.commands:
+            self.assertNotIn("--hands-free-only", argv)
         for argv in self.commands("bevo-wallet"):
             self.assertNotIn("--main-wallet", argv)
         self.assertEqual(len(self.w.confirms), 1)
+        self.assertIn("Least premium: $9.00", out["approved"])
+        code, again, _ = duty()
+        self.assertTrue(again["already_done"])
+        self.assertEqual(len(self.w.confirms), 1)
+        code, out, _ = run("account", "--wallet", OWNER)
+        self.assertIs(out["selling"]["available"], True)
 
-    def test_a_duty_sends_its_own_allowance(self):
+    def test_a_duty_sends_its_own_allowance_then_sells(self):
         self.w.allowance = {}
-        duty()
+        code, out, _ = duty()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["waiting_for"], "allowance")
+        self.assertEqual(self.w.requests, [], "no quote before the allowance is in")
         send = self.commands("bevo-wallet", "send-transaction")[0]
         self.assertIn("--auto-execute", send)
         self.assertIn("--sign-by-duty-wallet", send)
+        code, out, _ = duty()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["filled_size"], 0.5)
+        self.assertEqual(len(self.commands("bevo-wallet", "send-transaction")), 1)
 
-    def test_a_duty_whose_butler_would_ask_files_nothing(self):
-        self.w.smart_account = {"*": "would_ask"}
+    def test_a_confirmation_filed_as_a_card_sells_nothing_now_or_later(self):
+        self.w.duty_asks = "dutyPaused"
         code, out, _ = duty()
         self.assertEqual(code, 2)
-        self.assertIn("this duty cannot sell", out["error"]["message"])
-        self.assertIn("nothing was filed", out["error"]["message"])
-        self.assertEqual(self.w.duty_signs, [])
+        message = out["error"]["message"]
+        self.assertIn("this duty cannot sell now", message)
+        self.assertIn("dutyPaused", message)
+        self.assertIn("reject the card it filed (#12)", message)
+        self.assertEqual(len(self.w.cards), 1)
+        self.assertEqual(len(self.w.requests), 1, "no second quote once a card was filed")
+        self.assertEqual(self.commands("bevo-read", "request"), [], "the card is never read")
+        self.assertIsNone(out.get("watch_pid"))
+        code, account_out, _ = run("account", "--wallet", OWNER)
+        self.assertIs(account_out["selling"]["available"], False)
+        self.assert_never_sent_late()
 
-    def test_a_duty_where_selling_is_off_files_nothing(self):
+    def test_an_allowance_filed_as_a_card_asks_rysk_nothing(self):
+        self.w.allowance = {}
+        self.w.duty_asks = "butlerAsksBeforeSends"
+        code, out, _ = duty()
+        self.assertEqual(code, 2)
+        message = out["error"]["message"]
+        self.assertIn("this duty cannot sell now", message)
+        self.assertIn("reject the card it filed (#8)", message)
+        self.assertEqual(self.w.requests, [])
+        self.assertEqual(self.w.account_signs, [])
+        self.assert_never_sent_late()
+
+    def test_a_butler_set_to_ask_before_sends_files_nothing(self):
+        self.w.signer = {**self.w.signer, "reasonCode": "butlerSendsAsk"}
+        code, out, _ = duty()
+        self.assertEqual(code, 2)
+        self.assertIn("this duty cannot sell now", out["error"]["message"])
+        self.assertIn("nothing was filed", out["error"]["message"])
+        self.assertEqual(self.w.account_signs, [])
+        self.assertEqual(self.commands("bevo-wallet", "send-transaction"), [])
+
+    def test_a_duty_with_too_many_cards_waiting_files_nothing(self):
+        self.w.smart_account = {"*": "pending_limit"}
+        code, out, _ = duty()
+        self.assertEqual(code, 2)
+        self.assertIn("this duty cannot sell now", out["error"]["message"])
+        self.assertEqual(self.w.cards, [])
+        self.assertEqual(self.w.confirms, [])
+
+    def test_an_older_server_with_signing_off_sells_nothing(self):
         self.w.smart_account = {"*": "smart_account_off"}
         code, out, _ = duty()
         self.assertEqual(code, 2)
         self.assertIn("isn't available on this Butler yet", out["error"]["message"])
-        self.assertEqual(self.w.duty_signs, [])
+        self.assertIn("SMART_ACCOUNT_SIGNING_OFF", out["error"]["message"])
+        self.assertEqual(self.w.cards, [])
+        self.assertEqual(self.w.confirms, [])
 
     def test_a_duty_asks_again_for_a_quote_about_to_die(self):
         self.w.quotes = [{"validUntil": int(time.time()) + 3}]
-        duty()
         code, out, _ = duty()
         self.assertEqual(code, 0, out)
         self.assertEqual(len(self.w.requests), 2)
 
     def test_a_duty_never_sells_under_its_floor(self):
         self.w.default_price = 17.0
-        duty()
         code, out, _ = duty()
         self.assertEqual(code, 2)
         self.assertIn("in 3 tries", out["error"]["message"])
@@ -498,18 +560,23 @@ class Duty(Base):
 
     def test_a_duty_asks_again_when_rysk_refuses(self):
         self.w.confirm_answer = client.RyskError("quote expired")
-        duty()
         code, out, _ = duty()
         self.assertEqual(code, 2)
         self.assertIn("Rysk refused it (quote expired)", out["error"]["message"])
         self.assertEqual(len(self.w.confirms), 3)
 
     def test_a_duty_confirmation_the_butler_will_not_sign_sells_nothing(self):
-        self.w.smart_account = {"SigningCheck": "signed", "Confirmation": "fields"}
-        duty()
+        self.w.smart_account = {"Confirmation": "fields"}
         code, out, _ = duty()
         self.assertEqual(code, 2)
         self.assertIn("isn't available on this Butler yet", out["error"]["message"])
+        self.assertEqual(self.w.confirms, [])
+
+    def test_a_chat_key_is_never_carried_out_by_a_duty(self):
+        sell()
+        code, out, _ = duty(key=KEY)
+        self.assertEqual(code, 2)
+        self.assertIn("was not a duty's sale", out["error"]["message"])
         self.assertEqual(self.w.confirms, [])
 
 

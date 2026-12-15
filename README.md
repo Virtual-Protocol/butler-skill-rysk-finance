@@ -21,7 +21,7 @@ itself. **Butler's server holds no Rysk code on this path.** The rails it uses a
 | --- | --- |
 | `bevo-read me`, `assets`, `request` | the wallet and locale, stablecoins to deposit, a card's outcome |
 | `acp trade` | deposit (Base to the HyperEVM account) and withdraw (back to Base) |
-| `bevo-wallet sign-typed-data` | from chat, the sale's one card: Rysk's `Confirmation` with `--smart-account`; in a duty, its own `VenueAction`, and a check and the `Confirmation` with `--smart-account --hands-free-only`, hands-free |
+| `bevo-wallet sign-typed-data` | from chat, the sale's one card: Rysk's `Confirmation` with `--smart-account`; in a duty, the `Confirmation` with `--smart-account --auto-execute`, nothing signed before it |
 | `bevo-wallet send-transaction` | the USDC allowance to Rysk's margin pool, sent from the HyperEVM account |
 | `bevo-wallet signer` | a duty: whether the owner set every signature to ask first |
 
@@ -46,7 +46,7 @@ allowance's card first and waits for it (10 minutes, then nothing): no quote is 
 Once the allowance is in, it asks Rysk for a fresh quote, at most three, and keeps one only if it
 is exactly this put, pays at least the agreed floor after `/api/gas`, and has at least
 `MIN_CARD_SECONDS_LEFT` (30 s) to live. That quote goes on **one card: Rysk's own `Confirmation`**,
-filed with `bevo-wallet sign-typed-data --smart-account` (no `--hands-free-only`), so the owner signs
+filed with `bevo-wallet sign-typed-data --smart-account`, so the owner signs
 the exact payload Rysk receives, as the HyperEVM account. The card's purpose and reading rows
 (en/ko/zh, at most 8 rows, label at most 40 and value at most 80 characters, purpose at most 140)
 give the real terms: the option, the size, the premium they receive after Rysk's fee, the
@@ -73,7 +73,7 @@ roughly 20 to 45 s to approve. That works for an owner looking at the app; a pus
 nothing.
 
 If the Butler does not know `--smart-account`, has signing as the account switched off
-(`SMART_ACCOUNT_SIGNING_OFF`) or refuses the request (a refused type, a field limit), the sale
+(`SMART_ACCOUNT_SIGNING_OFF`, which only an older server answers) or refuses the request (a refused type, a field limit), the sale
 answers "selling on Rysk isn't available on this Butler yet" and nothing is filed. With as many sign
 cards already waiting as the Butler allows, nothing is filed and the owner is asked to clear them.
 `account` reports what the last sale found (`selling.available`: `true`, `false` with `why`, or
@@ -81,14 +81,23 @@ cards already waiting as the Butler allows, nothing is filed and the owner is as
 
 ## A sale from a duty's own wallet
 
-No card. Run 1 checks the same, has the duty's wallet sign a check as its HyperEVM account
-(`SigningCheck` typed data on chain 999 under the skill's placeholder contract `0x` + 32 zeros +
-`7279736b`, approving nothing) with `--smart-account --hands-free-only`, sends the allowance when
-short, and signs its own `VenueAction` for the bounds (the put, its size, the least premium, the
-collateral). Run 2 asks for at most three fresh quotes inside the bounds, has the wallet sign the
-`Confirmation` with `--smart-account --hands-free-only`, asks `isValidSignature` and confirms. Where
-the Butler would ask first (the duty paused, or every signature set to ask) it answers
-`SIGN_WOULD_ASK` and nothing is filed or sold.
+No card, and nothing signed before the sale: the duty's own run decided it, and the wallet signing
+the `Confirmation` at once is the check. `open` checks the same as from chat, and when the margin
+pool's allowance is short sends it from the duty's wallet (`--auto-execute`) and answers
+`waiting_for: allowance`; the same command again (within 10 minutes) carries on. Then it asks for at
+most three fresh quotes inside the bounds (the put, its size, the least premium, the collateral),
+has the wallet sign the `Confirmation` with `bevo-wallet sign-typed-data --smart-account
+--auto-execute`, asks `isValidSignature` and confirms.
+
+Whether that signs at once or files a card is the server's who-asks rule. Where it files a card (the
+duty paused or not armed, or the Butler set to ask before sends), for the allowance or the
+`Confirmation`, the sale stops: "this duty cannot sell now", naming the reason code when the answer
+carries one, and the owner is told to reject that card. The skill never reads that card again and no
+background run waits on it, the key ends so the same command again files nothing, and a
+`Confirmation`'s quote dies within a minute anyway: a late signature is never sent to Rysk. When the
+signer read already says the Butler asks before sends (`butlerSendsAsk`), nothing is filed at all.
+An allowance approved late on such a card lets the margin pool draw one sale's collateral and moves
+no money.
 
 ## Open before release
 

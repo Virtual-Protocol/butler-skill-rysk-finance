@@ -9,9 +9,8 @@ into that account (`acp trade`), a withdrawal moves it back, and nothing in betw
 for Rysk until a sale locks it.
 
 A sale from chat is one card: Rysk's own `Confirmation`, signed as the HyperEVM account. A duty's
-own wallet approves its sale with typed data (`VenueAction`) it signs hands-free, which nothing
-on-chain reads; this skill checks the signature recovers to the wallet over exactly the action it
-stored, then carries the action out itself.
+own wallet sells with no card: the duty's run decided the sale, and its wallet signs the
+`Confirmation` as the account at once.
 """
 
 import hashlib
@@ -570,32 +569,36 @@ def wallet_flag():
     return ["--sign-by-duty-wallet"] if WALLET["override"] else ["--main-wallet"]
 
 
-def file_signature(argv, what):
-    """File one sign card (or sign hands-free in a duty); its JSON answer."""
-    return run_json(argv + (["--auto-execute"] if AUTO_EXECUTE else []) + ["--json"], what)
-
-
 #: Asks the Butler to sign as the wallet's own HyperEVM smart account (ERC-1271), not as the wallet.
 SMART_ACCOUNT_FLAG = "--smart-account"
-#: Asks it to sign only at once: where it would file a card it answers SIGN_WOULD_ASK, nothing filed.
-HANDS_FREE_FLAG = "--hands-free-only"
 
 
 #: The owner already has this many sign cards waiting, and the Butler files no more.
 PENDING_LIMIT = "SIGN_PENDING_LIMIT"
 
 
+def filed_a_card(body):
+    """Whether a bevo-wallet answer filed a card for the owner instead of signing or sending at once."""
+    return body.get("status") in ("manual_signing_required", "pending_approval", "manual") or bool(body.get("asked"))
+
+
+def reason_code(body):
+    """The server's reason code in a bevo-wallet answer, or None."""
+    code = body.get("reasonCode")
+    return code if isinstance(code, str) and code else None
+
+
 def sign_as_smart_account(typed, key, purpose):
-    """Rysk's taker is the smart account, so its signature is the account's (ERC-1271): the Butler signs
-    `typed` as that account, hands-free; the skill sends the typed data as it is, never an envelope.
-    ("signed", signature); ("would_ask", reason code) when it would ask on a card first, nothing filed;
-    ("card", why) when a server without the hands-free-only answer filed a card anyway; ("refused",
-    why) when it will not sign as the account at all (a Butler without the feature, the feature off,
-    or one that refuses the request). Raises Unreadable for a failure that may pass (the server
-    unreachable)."""
+    """Rysk's taker is the smart account, so its signature is the account's (ERC-1271): a duty's wallet
+    asks the Butler to sign `typed` as that account at once (--auto-execute); the skill sends the typed
+    data as it is, never an envelope. The server's who-asks rule decides whether it signs or files a
+    card. ("signed", signature); ("card", the answer) when it filed a card instead; ("busy", why) when it
+    would have filed one but the owner has as many waiting as the Butler allows; ("refused", why) when
+    it will not sign as the account at all (a Butler without the feature, the feature off, or one that
+    refuses the request). Raises Unreadable for a failure that may pass (the server unreachable)."""
     argv = (["bevo-wallet", "sign-typed-data", "--data", json.dumps(typed), "--chain-id", str(HYPEREVM),
-             "--purpose", purpose[:140], "--idempotency-key", key, "--auto-execute", SMART_ACCOUNT_FLAG,
-             HANDS_FREE_FLAG] + wallet_flag() + ["--json"])
+             "--purpose", purpose[:140], "--idempotency-key", key, "--auto-execute", SMART_ACCOUNT_FLAG]
+            + wallet_flag() + ["--json"])
     return _account_answer(argv)
 
 
@@ -607,7 +610,8 @@ def file_account_card(typed, key, purpose, reading):
     argv = (["bevo-wallet", "sign-typed-data", "--data", json.dumps(typed), "--chain-id", str(HYPEREVM),
              "--purpose", purpose[:140], "--reading", json.dumps(reading, ensure_ascii=False),
              "--idempotency-key", key, SMART_ACCOUNT_FLAG] + wallet_flag() + ["--json"])
-    return _account_answer(argv)
+    result, value = _account_answer(argv)
+    return result, value.get("approvalId") if result == "card" else value
 
 
 def _account_answer(argv):
@@ -618,26 +622,23 @@ def _account_answer(argv):
     body = first_json(done.stdout) or first_json(done.stderr)
     text = (done.stderr or done.stdout or "").strip()
     if body is None:
-        if done.returncode != 0 and (SMART_ACCOUNT_FLAG in text or HANDS_FREE_FLAG in text):
+        if done.returncode != 0 and SMART_ACCOUNT_FLAG in text:
             return "refused", text[:200]
         raise Unreadable("bevo-wallet sign-typed-data failed: %s" % (text[:300] or "no answer"))
     status = body.get("status")
     if done.returncode == 0 and body.get("signature") and status in ("signed", "executed"):
         return "signed", body["signature"]
-    if body.get("code") == "SIGN_WOULD_ASK":
-        if isinstance(body.get("reasonCode"), str) and body["reasonCode"]:
-            return "would_ask", body["reasonCode"]
-        # An older runtime drops reasonCode from its JSON; the server's error names it in brackets.
-        found = re.search(r"\((\w+)\)", str(body.get("error") or ""))
-        return "would_ask", found.group(1) if found else "it would ask first"
-    if status in ("manual_signing_required", "pending_approval", "manual") or body.get("asked"):
-        return "card", body.get("approvalId")
+    if filed_a_card(body):
+        return "card", body
     if body.get("code") == PENDING_LIMIT:
         return "busy", str(body.get("error") or PENDING_LIMIT)[:200]
     http = body.get("httpStatus")
     if status in ("unknown_outcome", "conflict") or (isinstance(http, int) and (http >= 500 or http == 429)):
         raise Unreadable("bevo-wallet sign-typed-data: %s" % (body.get("error") or status))
-    return "refused", ("%s: %s" % (body.get("code") or status or "refused", body.get("error") or "")).strip(": ")[:200]
+    code = body.get("code") or status or "refused"
+    if reason_code(body):
+        code = "%s (%s)" % (code, reason_code(body))
+    return "refused", ("%s: %s" % (code, body.get("error") or "")).strip(": ")[:200]
 
 
 #: What the last try to sign as a wallet's smart account found, kept this long for `account`.
@@ -756,92 +757,6 @@ def file_trade(argv):
         if not read.get("approvalId"):
             raise
         return {"status": "pending_approval", "approvalId": read["approvalId"]}
-
-
-# --- the owner's approval card: their signed yes to one action the skill then carries out ---------
-# Typed data no contract ever executes (Butler's "skill's own off-chain action"): the card is titled
-# "Rysk asks: {summary}" and shows every signed row.
-
-APPROVAL_TYPE = "VenueAction"
-APPROVAL_CHAIN = BASE
-APPROVAL_DOMAIN = {"name": "Rysk", "version": "1", "chainId": APPROVAL_CHAIN}
-#: 16 zero bytes, where no contract can be deployed, then this skill's own tag ("rysk"): how
-#: Butler tells a skill's own action from a contract's.
-APPROVAL_ADDRESS = "0x" + "0" * 32 + "7279736b"
-APPROVAL_ROW = re.compile(r"^[A-Z][A-Za-z0-9 ()%.,'/-]{0,39}$")
-#: The card holds at most 12 fields: the summary, these rows, and the three that bind it.
-APPROVAL_ROWS = (2, 8)
-APPROVAL_BINDING = (("key", "string"), ("detailsHash", "bytes32"), ("deadline", "uint64"))
-#: A Rysk card is good for this long: the sale is quoted afresh at approval, so a card approved long
-#: after it was filed would sell into a market the owner never saw.
-APPROVAL_TTL_SEC = 10 * 60
-
-
-def _field_name(label):
-    words = re.findall(r"[A-Za-z0-9]+", label)
-    return words[0].lower() + "".join(w[:1].upper() + w[1:].lower() for w in words[1:])
-
-
-def approval_fields(rows):
-    """The typed data's fields for `rows` [(label, value)]: the first row, "Action", is the summary."""
-    return [("summary", "string")] + [(_field_name(label), "string") for label, _ in rows[1:]] + list(APPROVAL_BINDING)
-
-
-def approval_typed(rows, key, details_hash, deadline):
-    """The card's typed data, refused unless Butler would file it."""
-    if not APPROVAL_ROWS[0] <= len(rows) <= APPROVAL_ROWS[1] or rows[0][0] != "Action":
-        raise Refused("an approval has %d to %d rows, Action first, not %d"
-                      % (APPROVAL_ROWS[0], APPROVAL_ROWS[1], len(rows)))
-    seen = set()
-    for label, value in rows:
-        value = str(value)
-        if not APPROVAL_ROW.match(label) or not 0 < len(value) <= 80 or "\n" in value or "\r" in value:
-            raise Refused("approval row %r is not one the card can show" % ("%s: %s" % (label, value))[:60])
-        name = _field_name(label)
-        if name in seen or name in ("summary", "key", "detailsHash", "deadline"):
-            raise Refused("approval row %r appears twice" % label)
-        seen.add(name)
-    if re.search(r"https?://|butler|bevo|virtuals", str(rows[0][1]), re.I):
-        raise Refused("the card's summary may not hold a link or name Butler")
-    message = {"summary": str(rows[0][1])}
-    message.update({_field_name(label): str(value) for label, value in rows[1:]})
-    message.update(key=key, detailsHash=details_hash, deadline=str(deadline))
-    return {"domain": {**APPROVAL_DOMAIN, "verifyingContract": APPROVAL_ADDRESS},
-            "types": {"EIP712Domain": [{"name": "name", "type": "string"}, {"name": "version", "type": "string"},
-                                       {"name": "chainId", "type": "uint256"},
-                                       {"name": "verifyingContract", "type": "address"}],
-                      APPROVAL_TYPE: [{"name": n, "type": t} for n, t in approval_fields(rows)]},
-            "primaryType": APPROVAL_TYPE, "message": message}
-
-
-#: The check a sale asks the Butler to sign as the smart account before filing any card.
-CHECK_TYPE = "SigningCheck"
-CHECK_TTL_SEC = 10 * 60
-
-
-def signing_check_typed(summary, account, key, now=None):
-    """Typed data that approves nothing: chain HyperEVM, this skill's placeholder contract, the
-    account and a key, so the Butler's answer shows whether it signs as the account at once."""
-    deadline = int(time.time() if now is None else now) + CHECK_TTL_SEC
-    return {"domain": {"name": APPROVAL_DOMAIN["name"], "version": APPROVAL_DOMAIN["version"], "chainId": HYPEREVM,
-                       "verifyingContract": APPROVAL_ADDRESS},
-            "types": {"EIP712Domain": [{"name": "name", "type": "string"}, {"name": "version", "type": "string"},
-                                       {"name": "chainId", "type": "uint256"},
-                                       {"name": "verifyingContract", "type": "address"}],
-                      CHECK_TYPE: [{"name": "summary", "type": "string"}, {"name": "account", "type": "address"},
-                                   {"name": "key", "type": "string"}, {"name": "deadline", "type": "uint64"}]},
-            "primaryType": CHECK_TYPE,
-            "message": {"summary": summary, "account": account, "key": key, "deadline": str(deadline)}}
-
-
-def approval_digest(typed):
-    return typed_digest(typed)
-
-
-def details_hash(rows, payload):
-    """Binds the signature to the exact action stored beside it, not only to what the card shows."""
-    return "0x" + keccak256(json.dumps({"rows": rows, "payload": payload}, sort_keys=True,
-                                       separators=(",", ":")).encode()).hex()
 
 
 PLACED_FROM_CAP = 2000
@@ -971,82 +886,6 @@ def save_approval(state):
         json.dump(state, fh)
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
-
-
-def request_approval(key, rows, payload, purpose, reading=None, now=None):
-    """File the owner's approval card for `rows`, keeping `payload`, the exact action it approves,
-    beside it. The waiting answer."""
-    now = time.time() if now is None else now
-    expires = int(now) + APPROVAL_TTL_SEC
-    rows = [[label, str(value)] for label, value in rows]
-    typed = approval_typed(rows, key, details_hash(rows, payload), expires)
-    card_key = "%s:approve:%s" % (key, os.urandom(4).hex())
-    shown = reading if reading is not None else {label: value for label, value in rows[1:]}
-    filed = file_signature(["bevo-wallet", "sign-typed-data", "--data", json.dumps(typed),
-                            "--chain-id", str(APPROVAL_CHAIN), "--purpose", purpose[:140],
-                            "--reading", json.dumps(shown), "--idempotency-key", card_key] + wallet_flag(),
-                           "bevo-wallet sign-typed-data")
-    state = {"key": key, "card_key": card_key, "rows": rows, "typed": typed, "expires_sec": expires,
-             "payload": payload, "status": "filed",
-             "filed": filed if filed.get("status") == "signed" or filed.get("signature") else None}
-    save_approval(state)
-    return approval_waiting(state, filed.get("approvalId"))
-
-
-def approval_waiting(state, approval_id=None):
-    rows = ["%s: %s" % (label, value) for label, value in state["rows"]]
-    return {"ready": False, "waiting_for": "approval", "sign_key": state["card_key"], "approval_id": approval_id,
-            "approval": rows,
-            "card_line": "An approval card shows exactly what I will do: %s. Approve it before %s and run the same "
-                         "command again; nothing happens until then."
-                         % (state["rows"][0][1], time.strftime("%H:%M UTC", time.gmtime(state["expires_sec"])))}
-
-
-def verify_approval(state, wallet, outcome, now=None):
-    """Refused unless `outcome` is `wallet`'s signature of exactly the typed data built, binding exactly
-    the stored action, still in time."""
-    now = time.time() if now is None else now
-    typed = state["typed"]
-    if typed["message"].get("detailsHash") != details_hash(state["rows"], state["payload"]):
-        raise Refused("the stored action is not the one the card showed; nothing was done")
-    signer = recover_address(approval_digest(typed), outcome.get("signature"))
-    if signer is None or signer.lower() != wallet.lower():
-        raise Refused("the approval was not signed by your wallet %s; nothing was done" % wallet)
-    if now >= state["expires_sec"]:
-        raise Refused("the approval expired at %s before it was used; nothing was done"
-                      % time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(state["expires_sec"])))
-
-
-def approve(rows, key, wallet, payload=None, purpose="Approve this action", reading=None, now=None):
-    """The owner's yes to one action. ("waiting", answer) until the card is signed; then
-    ("approved", state) with the stored payload, verified to be `wallet`'s signature of exactly this
-    message and unexpired. ("done" | "executing", state) once it ran or started to."""
-    state = load_approval(key)
-    if state is None:
-        return "waiting", request_approval(key, rows, payload, purpose, reading, now)
-    raise_if_ended(state)
-    if state["status"] in ("done", "executing"):
-        return state["status"], state
-    if state.get("filed"):
-        result, value = "signed", state["filed"]
-    else:
-        result, value = card_result(state["card_key"])
-    if result == "waiting":
-        if (time.time() if now is None else now) >= state["expires_sec"]:
-            why = "the approval card expired unsigned; nothing was done"
-            end_approval(key, why, unsigned=True)
-            raise Unsigned(why)
-        return "waiting", approval_waiting(state)
-    if result in ("refused", "failed"):
-        why = "the approval card was not signed (%s); nothing was done" % value
-        end_approval(key, why, unsigned=True)
-        raise Unsigned(why)
-    try:
-        verify_approval(state, wallet, value, now)
-    except Refused as exc:
-        end_approval(key, exc)
-        raise
-    return "approved", state
 
 
 ENDED_NOTE = ("this key already ended that way, and it is never filed again: a new attempt is a new quote, "

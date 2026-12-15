@@ -69,13 +69,13 @@ for tick in bevo.ticks():
 - `ready` answers `ready`, `depositing` (one deposit filed: the wallet's own USDC bridged from
   Base to its own HyperEVM account, never `--recipient`) or `waiting_funds` (the funding card's
   USDC has not landed). It deposits once per key; a failed deposit is refused with its reason.
-- `open` approves the sale (and sends the margin pool's allowance) from the duty's own wallet,
-  which signs at once: no card. The same command again carries it out. Exit 3 (`may_have_acted`): stop
+- `open` sells from the duty's own wallet, which signs at once: no card. When it first sends the
+  margin pool's allowance it answers `waiting_for`, and the same command again carries it out. Exit 3 (`may_have_acted`): stop
   selling and tell the owner; never place it again.
 - **Nothing is needed for the way out.** Rysk has no early close and no withdrawal of its own:
   at expiry it pays back into the wallet's HyperEVM account. Deleting the duty
   (`scripts/venue.py`) lists each unsettled put as kept until expiry and moves nothing.
-- Selling needs this Butler to sign Rysk's confirmation as the HyperEVM account, at once. `open`
-  checks that first; when it cannot (`isn't available on this Butler yet`, or `this duty cannot
-  sell` where the Butler would ask first, as for a paused duty), `open` refuses before filing
-  anything, and the duty should stop selling and tell the owner.
+- Selling needs this Butler to sign Rysk's confirmation as the HyperEVM account, at once. When it
+  cannot (`isn't available on this Butler yet`), or it files a card instead (`this duty cannot sell
+  now`, as for a paused duty), `open` refuses and sells nothing; the duty should stop selling and
+  tell the owner, passing on the refusal's words: when a card was filed, the owner rejects it.

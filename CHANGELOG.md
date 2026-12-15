@@ -23,12 +23,16 @@ what Butler's server did for Rysk now done by the skill.
   price died, so the background run stays until the card's own 30 minutes are up to refuse a late
   signature.
 - **Selling is always tried.** A Butler that does not know `--smart-account`, has it switched off
-  (`SMART_ACCOUNT_SIGNING_OFF`) or refuses the `Confirmation` answers "selling on Rysk isn't
+  (`SMART_ACCOUNT_SIGNING_OFF`, from an older server) or refuses the `Confirmation` answers "selling on Rysk isn't
   available on this Butler yet" with nothing filed. `account` reports what the last sale found
   (`selling.available`).
-- **A duty's own wallet sells with no card**: it approves the bounds itself, signs a check and then
-  the `Confirmation` with `--smart-account --hands-free-only`, at most three quotes inside the
-  bounds, each checked by `isValidSignature` before it reaches Rysk.
+- **A duty's own wallet sells with no card**: nothing is signed before the sale; it sends the
+  allowance when short, then signs the `Confirmation` at once with `--smart-account --auto-execute`,
+  at most three quotes inside the bounds, each checked by `isValidSignature` before it reaches Rysk.
+  Where the server files a card instead (the duty paused or not armed, or the Butler set to ask
+  before sends), the duty cannot sell now: it waits on nothing, tells the owner to reject the card,
+  and never sends a late signature. The duty's own `VenueAction` approval and the `SigningCheck`
+  probe are gone, and so is `--hands-free-only` and its `SIGN_WOULD_ASK` answer.
 - **Card words in en, ko and zh**: the purpose and every reading row.
 - **The background run's notes in en, ko and zh**: the price card filed after the allowance, the
   sale, the price expired before approval, may-have-sold, nothing sold and could-not-finish.

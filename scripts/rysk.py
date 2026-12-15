@@ -26,8 +26,10 @@ A background run (rail.watch) sends it the moment they approve, if the quote sti
 MIN_QUOTE_SECONDS_LEFT to live, and never otherwise. A quote dies within a minute, so a card
 approved late sells nothing, and nothing files a new one until the owner asks again.
 
-A duty's own wallet (--wallet ... --auto-execute) sells with no card: it approves the bounds itself,
-then a fresh quote inside them is signed hands-free as its account and sent, at most three quotes.
+A duty's own wallet (--wallet ... --auto-execute) sells with no card: the duty's run decided the sale,
+so a fresh quote inside its bounds is signed at once as its account and sent, at most three quotes.
+Where the Butler files a card instead (it asks first for that wallet), the duty cannot sell now: it
+waits on nothing, and a late signature on that card is never sent.
 
 Exit 0: done, or waiting for the owner (`waiting_for`), JSON on stdout. Exit 1: a read failed,
 nothing done. Exit 2: refused, nothing done. Exit 3: it may have sold: stop and read the account.
@@ -54,9 +56,15 @@ from rail import Refused, Unreadable  # noqa: E402
 UNAVAILABLE = ("selling on Rysk isn't available on this Butler yet: Rysk takes the sale from your HyperEVM "
                "account, and this Butler cannot sign Rysk's confirmation as that account (%s). Quotes, the "
                "account, deposits and withdrawals work")
-#: A duty whose Butler would ask on a card before signing (the duty paused, or every signature set to ask).
-DUTY_ASKS = ("your Butler would ask on a card before signing Rysk's confirmation for this duty's wallet (%s), and "
-             "a Rysk quote dies within a minute, so this duty cannot sell")
+#: A duty whose Butler asks on a card before signing or sending for its wallet (the duty paused or not
+#: armed, or the Butler set to ask before sends).
+DUTY_ASKS = ("your Butler asks on a card before signing or sending for this duty's wallet (%s), and a Rysk "
+             "quote dies within a minute, so this duty cannot sell now")
+#: Said when it filed that card anyway: approving it does nothing, so the owner rejects it.
+REJECT_CARD = ("; reject the card it filed%s: the skill never waits on it and never sends it, so approving it "
+               "sells nothing")
+#: How long a duty's sale may wait for its own allowance to land before it gives up.
+DUTY_WINDOW_SEC = 10 * 60
 PRICE_EXPIRED = "the price expired before approval; nothing sold — ask again for a new price"
 QUOTE_ATTEMPTS = 3
 #: A quote with less left than this is never sent to Rysk: asked again by a duty, refused at approval.
@@ -106,50 +114,6 @@ SALE = {
 }
 SALE_ROWS = ("option", "size", "receive", "collateral", "assigned", "holds", "late", "account")
 
-#: A duty's own approval of a sale's bounds, signed hands-free by its wallet (never a card the owner
-#: sees while the duty runs), and the check it signs first: the signed summary and the reading rows.
-SUMMARY = {
-    "en": {"sell": "Sell {size} {asset} of the {strike} put expiring {day}",
-           "check": "Check that Rysk sales can be signed; no money moves"},
-    "ko": {"sell": "풋 매도: {asset} {size}, 행사가 {strike}, 만기 {day}",
-           "check": "Rysk 매도 서명 가능 여부 확인, 자금 이동 없음"},
-    "zh": {"sell": "卖出 {size} {asset} 看跌期权，行权价 {strike}，{day} 到期",
-           "check": "检查能否签署 Rysk 卖出，不涉及资金"},
-}
-READING = {
-    "en": {"option": "Option", "option_v": "{asset} {strike} put, settled in {asset} if assigned",
-           "size": "Size", "size_v": "{size} {asset}",
-           "collateral": "Collateral", "collateral_v": "{collateral} USDC, locked until expiry",
-           "floor": "Least premium", "floor_v": "{min} after Rysk's fee, or nothing is sold",
-           "expires": "Expires", "expires_v": "{when}",
-           "account": "From", "account_v": "your HyperEVM account {account}",
-           "assigned": "If assigned", "assigned_v": "you receive {size} {asset} at {strike} each",
-           "purpose": "Approve this put sale on Rysk, quoted again when you approve",
-           "check_purpose": "Rysk: check that a sale can be signed; no money moves"},
-    "ko": {"option": "옵션", "option_v": "{asset} {strike} 풋, 배정 시 {asset} 실물 인도",
-           "size": "수량", "size_v": "{size} {asset}",
-           "collateral": "담보", "collateral_v": "{collateral} USDC, 만기까지 묶임",
-           "floor": "최소 프리미엄", "floor_v": "Rysk 수수료 후 {min}, 미달 시 매도 안 함",
-           "expires": "만기", "expires_v": "{when}",
-           "account": "출금 계정", "account_v": "내 HyperEVM 계정 {account}",
-           "assigned": "배정 시", "assigned_v": "{asset} {size} 수령, 개당 {strike}",
-           "purpose": "Rysk 풋 매도 승인, 승인 시 다시 호가 확인",
-           "check_purpose": "Rysk: 매도 서명 가능 여부 확인"},
-    "zh": {"option": "期权", "option_v": "{asset} {strike} 看跌期权，被行权时以 {asset} 实物交割",
-           "size": "数量", "size_v": "{size} {asset}",
-           "collateral": "抵押", "collateral_v": "{collateral} USDC，锁定至到期",
-           "floor": "最低权利金", "floor_v": "扣除 Rysk 费用后 {min}，否则不卖出",
-           "expires": "到期", "expires_v": "{when}",
-           "account": "账户", "account_v": "您的 HyperEVM 账户 {account}",
-           "assigned": "被行权时", "assigned_v": "以每个 {strike} 收到 {size} {asset}",
-           "purpose": "批准在 Rysk 卖出此看跌期权，批准时重新报价",
-           "check_purpose": "Rysk：检查能否签署卖出"},
-}
-#: The signed rows' labels (their field names), in order; their values are the owner's language.
-ROWS = (("Option", "option_v"), ("Size", "size_v"), ("Collateral", "collateral_v"), ("Least premium", "floor_v"),
-        ("Expires", "expires_v"), ("From", "account_v"), ("If assigned", "assigned_v"))
-
-
 class NotFilled(Refused):
     """Nothing was sold."""
 
@@ -175,20 +139,6 @@ def say(table, lang, name, **values):
     """One string from a table in the owner's language, English when that language lacks it."""
     text = (table.get(lang) or {}).get(name) or table["en"][name]
     return text.format(**values)
-
-
-def card(lang, intent, combo, collateral_usd, taker):
-    """(rows, reading, purpose) for a duty's own approval of a sale, every word from the tables above."""
-    v = {"size": intent["size_text"], "asset": intent["underlying"],
-         "strike": account.dollars(intent["strike"]), "day": quote.day(combo["expiration_timestamp"]),
-         "min": account.money(intent["min_premium"]), "collateral": format(collateral_usd, ",.2f"),
-         "when": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(combo["expiration_timestamp"])),
-         "account": taker}
-    rows = [("Action", say(SUMMARY, lang, "sell", **v))]
-    rows += [(label, say(READING, lang, key, **v)) for label, key in ROWS]
-    keys = ("option", "size", "collateral", "floor", "expires", "account", "assigned")
-    reading = {say(READING, lang, k): say(READING, lang, k + "_v", **v) for k in keys}
-    return rows, reading, say(READING, lang, "purpose")
 
 
 def sale_words(intent, expiry_ts, net_usd, fee_usd, collateral_usd, taker, valid_until, now=None):
@@ -231,33 +181,6 @@ def sale_intent(args):
             "size": float(size), "size_text": format(size.normalize(), "f"),
             "min_premium": round(float(args.min_premium), 2), "max_collateral": round(float(args.max_collateral), 2),
             "waive": sorted(args.waive or ())}
-
-
-def check_signing(key, wallet, taker):
-    """A duty's sale, before anything is sent: its wallet signs a check as the HyperEVM account,
-    hands-free, or the sale stops here with nothing filed. The check is typed data under this skill's
-    own placeholder contract, so it approves nothing anywhere."""
-    try:
-        view = rail.signer_view()
-    except Unreadable:
-        view = {}
-    if view.get("reasonCode") == "butlerSendsAsk":
-        raise SellingUnavailable((DUTY_ASKS % "butlerSendsAsk") + "; nothing was filed")
-    typed = rail.signing_check_typed(say(SUMMARY, rail.locale(), "check"), taker,
-                                     "%s:signcheck:%s" % (key, os.urandom(4).hex()))
-    result, why = rail.sign_as_smart_account(typed, typed["message"]["key"], say(READING, rail.locale(), "check_purpose"))
-    if result == "signed":
-        rail.note_signing(wallet, True)
-        return
-    if result == "would_ask":
-        rail.note_signing(wallet, False, DUTY_ASKS % why)
-        raise SellingUnavailable((DUTY_ASKS % why) + "; nothing was filed")
-    rail.note_signing(wallet, False, UNAVAILABLE % why)
-    if result == "card":
-        raise SellingUnavailable((DUTY_ASKS % "it filed a card instead of signing at once") + "; if a card titled "
-                                 "\"Rysk asks: %s\" appeared, reject it. Nothing was filed for the sale"
-                                 % typed["message"]["summary"])
-    raise SellingUnavailable((UNAVAILABLE % why) + "; nothing was filed")
 
 
 def file_allowance(key, taker, amount):
@@ -561,52 +484,89 @@ def finish_sale(state):
         raise NotFilled("Rysk refused the confirmation (%s); it is never sent again. Nothing was sold" % exc)
 
 
-# --- a sale from a duty's own wallet: no card, a quote inside the bounds signed hands-free -----------
+# --- a sale from a duty's own wallet: no card, a quote inside the bounds signed at once ------------
 
-def plan_sale(args, intent, wallet, taker):
-    """A duty's run 1: everything checked, the check signed, the allowance sent when needed, then its own
-    approval of the bounds."""
+def duty_asks_first(wallet, body, what):
+    """The duty's wallet got a card where it needed a signature or a send at once: the sale stops."""
+    why = rail.reason_code(body) or "it filed a card instead of %s at once" % what
+    rail.note_signing(wallet, False, DUTY_ASKS % why)
+    card_id = body.get("approvalId")
+    raise SellingUnavailable((DUTY_ASKS % why) + (REJECT_CARD % (" (#%s)" % card_id if card_id else ""))
+                             + ". Nothing was sold")
+
+
+def plan_duty_sale(key, intent, wallet, taker):
+    """A duty's first run: everything checked, and the allowance sent from its wallet when short. The
+    duty's own run decided the sale, so nothing else is signed before the quote."""
     payload, combo, allowance = sale_checks(intent, wallet, taker)
-    check_signing(args.idempotency_key, wallet, taker)
-    if allowance < int(payload["collateral"]):
-        payload["allow_key"] = "%s:allow" % args.idempotency_key
-        file_allowance(payload["allow_key"], taker, int(payload["collateral"]))
-    rows, reading, purpose = card(rail.locale(), intent, combo, int(payload["collateral"]) / 1e6, taker)
-    return rows, reading, purpose, payload
+    try:
+        view = rail.signer_view()
+    except Unreadable:
+        view = {}
+    if view.get("reasonCode") == "butlerSendsAsk":
+        raise SellingUnavailable((DUTY_ASKS % "butlerSendsAsk") + "; nothing was filed")
+    state = {"key": key, "flow": "duty", "status": "ready", "payload": payload,
+             "rows": [["Option", intent["instrument"]], ["Size", intent["size_text"]],
+                      ["Least premium", account.money(intent["min_premium"])],
+                      ["Collateral", "%s USDC" % rail.micro(int(payload["collateral"]))]],
+             "expires_sec": int(time.time()) + DUTY_WINDOW_SEC}
+    if allowance >= int(payload["collateral"]):
+        rail.save_approval(state)
+        return state, None
+    payload["allow_key"] = "%s:allow" % key
+    rail.save_approval(state)
+    sent = file_allowance(payload["allow_key"], taker, int(payload["collateral"]))
+    if rail.filed_a_card(sent):
+        try:
+            duty_asks_first(wallet, sent, "sending the allowance")
+        except Refused as exc:
+            rail.end_approval(key, exc)
+            raise
+    return state, duty_waiting(state)
+
+
+def duty_waiting(state):
+    p = state["payload"]
+    return {"ready": False, "waiting_for": "allowance", "sign_key": p["allow_key"],
+            "card_line": "This duty's wallet sent the allowance letting Rysk's margin pool draw %s USDC from its "
+                         "HyperEVM account. Run the same command again before %s to sell; nothing is sold until then."
+                         % (rail.micro(int(p["collateral"])), time.strftime("%H:%M UTC", time.gmtime(state["expires_sec"])))}
 
 
 def sign_confirmation(typed, key, wallet):
-    """A duty wallet's signature of Rysk's Confirmation as its HyperEVM account, hands-free."""
-    result, why = rail.sign_as_smart_account(typed, key, "Rysk: confirm the put sale you approved")
+    """A duty wallet's signature of Rysk's Confirmation as its HyperEVM account, at once. A card filed
+    instead is never waited on: its quote dies within a minute, and nothing reads that card again."""
+    result, value = rail.sign_as_smart_account(typed, key, "Rysk: this duty's put sale. If it reaches you as a "
+                                                           "card, reject it: nothing is sent")
     if result == "signed":
-        return why
-    if result == "would_ask":
-        rail.note_signing(wallet, False, DUTY_ASKS % why)
-        raise SellingUnavailable((DUTY_ASKS % why) + ". Nothing was filed and nothing was sold")
+        rail.note_signing(wallet, True)
+        return value
     if result == "card":
-        raise NotFilled("your Butler filed a card instead of signing Rysk's confirmation at once; reject that card: "
-                        "the quote has died. Nothing was sold")
-    rail.note_signing(wallet, False, UNAVAILABLE % why)
-    raise SellingUnavailable((UNAVAILABLE % why) + ". Nothing was sold")
+        duty_asks_first(wallet, value, "signing Rysk's confirmation")
+    if result == "busy":
+        rail.note_signing(wallet, False, DUTY_ASKS % rail.PENDING_LIMIT)
+        raise SellingUnavailable((DUTY_ASKS % value) + ". Nothing was filed and nothing was sold")
+    rail.note_signing(wallet, False, UNAVAILABLE % value)
+    raise SellingUnavailable((UNAVAILABLE % value) + ". Nothing was sold")
 
 
 def execute_sale(key, state):
-    """A duty's run 2, after its own approval verified: a fresh quote inside the bounds, signed and confirmed."""
+    """A duty's sale once its allowance is in: a fresh quote inside the bounds, signed and confirmed."""
     p = state["payload"]
     intent = p["intent"]
     none = "Nothing was sold and no collateral is locked."
     if p.get("allow_key"):
         result, why = rail.tx_result(p["allow_key"])
         if result == "refused":
-            raise rail.Unsigned("the card letting Rysk draw the collateral was not approved (%s). %s" % (why, none))
+            raise NotFilled("the allowance letting Rysk draw the collateral did not go through (%s). %s" % (why, none))
         if result == "waiting":
             if time.time() >= state["expires_sec"]:
-                raise rail.Unsigned("the card letting Rysk draw the collateral expired unapproved. %s" % none)
-            return {**rail.approval_waiting(state), "waiting_for": "allowance"}
+                raise NotFilled("the allowance letting Rysk draw the collateral did not land in time. %s" % none)
+            return duty_waiting(state)
     inv, assets = quote.market()
     parts, combo, product = quote.find(inv, assets, intent["instrument"])
     if combo["expiration_timestamp"] != p["expiry_ts"]:
-        raise NotFilled("Rysk now expires %s at %s, not the time the card showed. %s" % (
+        raise NotFilled("Rysk now expires %s at %s, not the expiry this sale was planned for. %s" % (
             intent["instrument"], time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(combo["expiration_timestamp"])),
             none))
     if abs(combo.get("delta") or 0) > quote.MAX_PUT_DELTA and "exercise" not in intent["waive"]:
@@ -618,7 +578,7 @@ def execute_sale(key, state):
                                        lambda: rail.usdc_allowance(p["taker"], client.MARGIN_POOL))
     if allowance < collateral:
         if p.get("allow_key") and time.time() < state["expires_sec"]:
-            return {**rail.approval_waiting(state), "waiting_for": "allowance"}
+            return duty_waiting(state)
         raise NotFilled("your HyperEVM account lets Rysk draw only %s USDC, under the %s this put locks. %s" % (
             rail.micro(allowance), rail.micro(collateral), none))
     if balance < collateral:
@@ -627,7 +587,7 @@ def execute_sale(key, state):
     reasons = []
     for attempt in range(1, QUOTE_ATTEMPTS + 1):
         if time.time() >= state["expires_sec"]:
-            reasons.append("the approval expired")
+            reasons.append("the sale's %d minutes ran out" % (DUTY_WINDOW_SEC // 60))
             break
         try:
             q = quote.ask(intent["underlying"], combo, p["product"], intent["size"], taker=p["taker"])
@@ -644,7 +604,7 @@ def execute_sale(key, state):
         c = confirmation_of(q, p)
         net = gross_of(c) - c["gasFee"]
         if net / 1e6 + 1e-9 < intent["min_premium"]:
-            reasons.append("the best quote paid %s after Rysk's fee, under the approved %s" % (
+            reasons.append("the best quote paid %s after Rysk's fee, under the duty's floor of %s" % (
                 account.money(net / 1e6), account.money(intent["min_premium"])))
             continue
         typed = client.confirmation_typed(c)
@@ -657,35 +617,38 @@ def execute_sale(key, state):
             return send_confirmation(state, c, int(q["validUntil"]), signature, attempt)
         except RyskError as exc:
             reasons.append("Rysk refused it (%s)" % exc)
-            rail.mark_approval(state, "approved")
+            rail.mark_approval(state, "ready")
             continue
-    raise NotFilled("no Rysk quote met the approved terms in %d tries: %s. %s" % (
+    raise NotFilled("no Rysk quote met the duty's terms in %d tries: %s. %s" % (
         QUOTE_ATTEMPTS, "; ".join(reasons) or "none came", none))
 
 
 def duty_sale(args, intent, wallet, taker):
+    """A duty's sale: no card. Its first run sells at once, or sends the allowance and answers waiting;
+    the same command again sells once the allowance is in."""
     key = args.idempotency_key
     state = rail.load_approval(key)
     if state and state.get("payload", {}).get("intent") != intent:
         raise Refused("--idempotency-key %s was used for another sale; use a new key" % key)
     if state is None:
-        rows, reading, purpose, payload = plan_sale(args, intent, wallet, taker)
+        state, waiting = plan_duty_sale(key, intent, wallet, taker)
+        if waiting:
+            return {"venue": "rysk", **waiting}
     else:
-        rows = reading = payload = None
-        purpose = ""
-    status, value = rail.approve(rows, key, wallet, payload, purpose=purpose, reading=reading)
-    if status == "waiting":
-        return {"venue": "rysk", **value}
-    if status == "done":
-        return {**value["outcome"], "already_done": True}
-    if status == "executing":
-        raise Anomaly("this approved sale was already sent to Rysk once and its outcome was not recorded; it is "
-                      "never sent twice. Read the account.")
+        rail.raise_if_ended(state)
+        if state.get("flow") != "duty":
+            raise Refused("--idempotency-key %s was not a duty's sale; use a new key" % key)
+        if state["status"] == "done":
+            return {**state["outcome"], "already_done": True}
+        if state["status"] == "executing":
+            raise Anomaly("this sale was already sent to Rysk once and its outcome was not recorded; it is never "
+                          "sent twice. Read the account.")
     try:
-        return execute_sale(key, value)
+        out = execute_sale(key, state)
     except Refused as exc:
-        rail.end_approval(key, exc, unsigned=isinstance(exc, rail.Unsigned))
+        rail.end_approval(key, exc)
         raise
+    return {"venue": "rysk", **out} if out.get("waiting_for") else out
 
 
 def sell(args):

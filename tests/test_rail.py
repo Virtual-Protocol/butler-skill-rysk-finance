@@ -18,8 +18,8 @@ import quote  # noqa: E402
 import rail  # noqa: E402
 import rysk  # noqa: E402
 
-# viem's hashTypedData for a Rysk Confirmation and a VenueAction card, and
-# privateKeyToAccount(0x59c6...690d).signTypedData of the card.
+# viem's hashTypedData for a Rysk Confirmation and a typed struct of strings, bytes32 and uint64, and
+# privateKeyToAccount(0x59c6...690d).signTypedData of the latter.
 CONFIRMATION_DIGEST = "0xc5d9b91cdd84f71601c32d3ccdf9d4ece60c5a1df3911f30eb408a9d5a2a6e59"
 #: Hardhat's first two public test accounts, and the HyperEVM account the MAv2 factory itself answers
 #: for each (getAddressSemiModular(owner, 0), eth_call on HyperEVM, 2026-12-15).
@@ -72,11 +72,6 @@ class Vectors(unittest.TestCase):
         raw = rail.keccak256(b"\xff" + bytes.fromhex(rail.MAV2_FACTORY[2:]) + salt + rail.keccak256(code))[-20:]
         self.assertEqual(rail.checksummed("0x" + raw.hex()), TEST_ACCOUNTS[owner])
 
-    def test_the_tag_is_a_skill_action_address(self):
-        tag = int(rail.APPROVAL_ADDRESS, 16)
-        self.assertTrue(0xFFFF < tag < 2 ** 32)
-        self.assertEqual(bytes.fromhex(rail.APPROVAL_ADDRESS[-8:]), b"rysk")
-
     def test_exact_units(self):
         self.assertEqual(quote.units(18.1, 10 ** 18), 18100000000000000000)
         self.assertEqual(quote.units(0.5, 10 ** 18), 5 * 10 ** 17)
@@ -91,11 +86,11 @@ class Languages(unittest.TestCase):
         return sorted(f for _, f, _, _ in string.Formatter().parse(text) if f)
 
     def test_every_language_has_englishs_keys_and_placeholders(self):
-        for table in (rysk.SALE, rysk.SUMMARY, rysk.READING):
-            for lang in ("ko", "zh"):
-                self.assertEqual(set(table[lang]), set(table["en"]), lang)
-                for key, text in table["en"].items():
-                    self.assertEqual(self.fields(table[lang][key]), self.fields(text), (lang, key))
+        table = rysk.SALE
+        for lang in ("ko", "zh"):
+            self.assertEqual(set(table[lang]), set(table["en"]), lang)
+            for key, text in table["en"].items():
+                self.assertEqual(self.fields(table[lang][key]), self.fields(text), (lang, key))
 
     def test_every_note_has_englishs_keys_and_placeholders(self):
         for lang in ("ko", "zh"):
@@ -135,9 +130,7 @@ class Languages(unittest.TestCase):
         self.assertIn("过期", seen["zh-CN:others"][3])
 
     def test_no_korean_particle_after_a_placeholder(self):
-        for text in (list(rysk.SALE["ko"].values()) + list(rysk.SUMMARY["ko"].values())
-                     + list(rysk.READING["ko"].values())
-                     + list(rail.NOTES["ko"].values())):
+        for text in list(rysk.SALE["ko"].values()) + list(rail.NOTES["ko"].values()):
             self.assertIsNone(re.search(r"\}(을|를|이|가|은|는)", text), text)
 
     def test_a_card_in_each_language(self):
@@ -186,26 +179,6 @@ class Languages(unittest.TestCase):
                 self.assertIn(size, purpose)
                 self.assertIn(rail.checksummed(fakes.TAKER), " ".join(reading.values()))
                 self.assertIn("48", " ".join(reading.values()), "approve within 58 - 10 s")
-
-    def test_every_row_fits_the_card_with_the_longest_real_values(self):
-        # Rysk lists strikes from under a cent (PUMP) to six figures (BTC); sizes run to 8 decimals.
-        cases = [("BTC", 120000, "0.123456", 12345.67), ("FARTCOIN", 0.000123, "123456.12345678", 1234.56),
-                 ("HYPE", 56.5, "12345.123456", 99999.99)]
-        expiry = 1798185600
-        for lang in ("en", "ko", "zh"):
-            for asset, strike, size, floor in cases:
-                intent = {"size": float(size), "size_text": size, "underlying": asset, "strike": strike,
-                          "min_premium": floor}
-                rows, reading, purpose = rysk.card(lang, intent, {"expiration_timestamp": expiry},
-                                                   1234567.89, fakes.TAKER)
-                rail.approval_typed(rows, "rysk:%s:%s:%s:1" % (asset, strike, size), "0x" + "ab" * 32, expiry)
-                for label, value in reading.items():
-                    self.assertLessEqual(len(label), 40, (lang, label))
-                    self.assertLessEqual(len(value), 80, (lang, value))
-                self.assertLessEqual(len(purpose), 140)
-                summary = rows[0][1]
-                self.assertIn(size.rstrip("0"), summary)
-                self.assertIn(rail.checksummed(fakes.TAKER), " ".join(v for _, v in rows))
 
     def test_a_strike_under_a_dollar_keeps_its_digits(self):
         self.assertEqual(rysk.account.dollars(0.0045), "$0.0045")
