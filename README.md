@@ -170,6 +170,14 @@ never failing the command):
 Outside a Butler (no `bevo-platforms` on `PATH`) nothing is run. Its only file is the watcher's
 plan, removed when it stops.
 
+## Money in transit
+
+| Flow | Sent by | Normally takes | How the skill knows it landed |
+| --- | --- | --- | --- |
+| Deposit (the wallet's USDC bridged from Base to its own HyperEVM account) | `rysk.py deposit`, one card in chat; a duty's own run through `rysk.py ready` (`acp trade`, hands-free) | within minutes | the balance watcher (`rail.watch_balance`) reads the account's USDC on HyperEVM against what it held when the deposit was filed, for up to 2 hours; `ready` answers `ready` once the account holds the collateral |
+| Withdrawal (USDC from the HyperEVM account back to the wallet on Base) | `rysk.py withdraw`, one card in chat (`acp trade`). The teardown's `venue.py withdraw` moves no cash: the HyperEVM account is the wallet's own | within minutes | Butler's record of that trade (`bevo-read request <key>`): filled or failed |
+| Settlement (a put's collateral, or the asset, paid back into the HyperEVM account at expiry) | Rysk, after the put expires | within hours of expiry | the balance watcher reads the account 1 and 6 hours after each expiry; Rysk's own record of the put (`settlementCollateralPayout`, `settled[]`) says what it paid |
+
 ## Testing
 
 ```sh
