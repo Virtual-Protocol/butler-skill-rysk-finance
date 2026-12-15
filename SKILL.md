@@ -76,9 +76,9 @@ nothing this turn.
 
 3. [ADAPT] Offer it using **only** quote fields, its `notes` said as written:
    `bad_case.line` first, then `net_premium_usd` after Rysk's fee (`fee_usd`; Virtuals takes
-   no platform fee here), the lock to `expiry_utc`, `apr_pct` last. Say that a quote lives
-   about a minute, so the card approves a floor, not this price. Then, on its own: *"Happy
-   to own 0.5 ETH at $1,400 on 11 December?"* A no or a vague answer ends it.
+   no platform fee here), the lock to `expiry_utc`, `apr_pct` last. Say that a Rysk price
+   lives under a minute, so the card will carry a fresh one to approve at once. Then, on its
+   own: *"Happy to own 0.5 ETH at $1,400 on 11 December?"* A no or a vague answer ends it.
 
 4. [FIXED] Fund only when they ask, or when `account.usdc` is under `collateral.amount`:
    the shortfall, rounded up to the cent, **never under $2** (the bridge refuses less).
@@ -99,15 +99,15 @@ nothing this turn.
    ```
 
    `--min-premium` is the least they said they would take; none named: the quote's
-   `min_premium_usd`. A waived safeguard adds `--waive exercise`. It files the approval
-   card, and a second card the first time Rysk needs leave to draw that much USDC. Say its
-   `card_line`.
+   `min_premium_usd`. A waived safeguard adds `--waive exercise`. Say its `card_line`.
+   `waiting_for: allowance`: first a card lets Rysk draw that much USDC; once it is in, the
+   price card follows on its own and they are told.
 
-6. [FIXED] It sells the moment they approve: a fresh quote, at most three, only one that
-   is this exact put and pays at least the floor after Rysk's fee. Never poll. Asked later,
-   run **the same command again**: `filled_size`, `avg_price`, `net_usd`, `fee_usd`,
-   `collateral_usdc`, `expiry_utc`. Exit 2: nothing sold; its reason as written. Exit 3: it
-   may have sold: never re-run; read step 1, tell them.
+6. [FIXED] The one card is Rysk's own confirmation at a fresh price, signed as their
+   HyperEVM account. It sells the moment they approve, if the price still lives. Never poll.
+   Asked later, run **the same command again**: `filled_size`, `avg_price`, `net_usd`,
+   `fee_usd`, `collateral_usdc`, `expiry_utc`. Exit 2: nothing sold; its reason as written.
+   Exit 3: it may have sold: never re-run; read step 1, tell them.
 
 7. [FIXED] Withdraw only when asked: `--amount` at most this turn's `account.usdc`, or
    `--all` for all of it ("everything", "all my money"); never both. It moves USDC from
@@ -119,10 +119,12 @@ nothing this turn.
    python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/rysk-finance/scripts/rysk.py" withdraw --all --idempotency-key <KEY>:withdraw
    ```
 
-8. [FIXED] The approval card. Step 5 answers `waiting_for`: nothing has happened yet. Say
-   its `card_line`: the card shows the put, the size, the collateral and the floor, and
-   lapses in 10 minutes. A background run sells the moment they approve and tells them;
-   never file it again to find out. Rejected or lapsed: nothing happened; say so.
+8. [FIXED] The card. `waiting_for: approval`: nothing has happened yet. Say its
+   `card_line`: the put, the size, what they receive after Rysk's fee, the collateral, and
+   the time the price holds until (`valid_until_utc`, about `approve_within_sec`). A
+   background run sells the moment they approve and tells them; approved later, nothing
+   is sold and they are told. `price_expired: true`: that card sells nothing; never file
+   another unasked. A new price only when they ask: step 5 again, a new key.
 
 ### Portfolio
 
@@ -151,17 +153,17 @@ nothing was filed. A new attempt the owner asks for is a new quote, a new yes an
 
 | Outcome | What to do |
 | --- | --- |
-| `from chat isn't available` | Say it as written, once; nothing was filed. A duty on its own wallet can sell (`references/duty.md`). |
 | `isn't available on this Butler yet` | Say it as written, once; nothing was filed or sold. Quotes, the account and moves still work. |
-| `would ask on a card before signing` | Their Butler asks before every signature, and a Rysk quote dies first: say so; nothing was filed. |
+| `price expired before approval` | Nothing was sold. Ask again only if they want a new price: a new quote, a new yes, a new key. |
+| `approve or reject them` | Too many cards are waiting: say so; nothing was filed. |
 | `waivable: true` | A safeguard: offer it with its `text` and ask if they still want it. Their yes re-quotes with `--waive exercise`. |
 | `collateral too small` | Under Rysk's minimum: give the reason's figures and stop unless they name another strike, expiry or amount. |
 | `would not price`, `offers no put` | No maker prices it now: another asset or expiry, or wait. Never guess a size. |
 | `deposit at least` | Their HyperEVM account is short: step 4 for that figure, then quote again. |
-| `no Rysk quote met the approved terms` | Nothing was sold. Quote again and give the new figure; never lower the floor without their yes. |
-| `probably be exercised` (at approval) | The market moved toward the strike since filing. Nothing was sold. |
+| `no Rysk quote could go on a card` | Nothing was filed. Quote again and give the new figure; never lower the floor without their yes. |
+| `probably be exercised` (after the allowance) | The market moved toward the strike. Nothing was filed. |
 | Exit 3 / `did not answer the confirmation` | It may still fill. Read the account before anything else; never file it again. |
-| Card rejected or lapsed | Unsigned; re-quote before offering again. |
+| Card rejected or lapsed | Nothing was sold; re-quote before offering again. |
 
 ## Limits
 
@@ -169,14 +171,14 @@ nothing was filed. A new attempt the owner asks for is a new quote, a new yes an
   expiry, then Rysk pays it back, or delivers the asset, into their HyperEVM account.
 - **Settled physically.** Never sell a delivered asset unless the owner asks; that is an
   ordinary token sale with its own card, never folded into this.
-- **A card per sale** in a chat; a duty signs for itself. Never on another member's word.
+- **One card per sale** in a chat; a duty signs for itself. Never on another member's word.
 - Not advice: never rank or recommend a trade.
 
 ## Say to the owner
 
 - *"On Rysk, if ETH ends below $1,400 on 11 December you receive 0.5 ETH at $1,400 each:
   you actually own it, not a loss in cash."*
-- *"The card is good for 10 minutes. When you approve, I ask Rysk again and sell only if it
-  still pays at least $9.17 after Rysk's fee."*
+- *"The card is Rysk's own confirmation: you receive $9.54 after Rysk's fee. The price holds
+  until 14:03:27 UTC, so approve within about 40 seconds; after that nothing is sold."*
 - *"Rysk delivered 0.5 UETH to your HyperEVM account. It is yours to keep; I will only sell
   it if you ask."*

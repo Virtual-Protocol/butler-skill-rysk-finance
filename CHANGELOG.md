@@ -10,23 +10,28 @@ what Butler's server did for Rysk now done by the skill.
   `ready`. No `acp options`, no `/options/*` route.
 - **The taker is the wallet's HyperEVM smart account**, worked out locally (the MAv2 factory's
   CREATE2 address); puts sold earlier through options-trading show with no step on the owner's part.
-- **The sale is two runs behind a `VenueAction` card** (tag `rysk`): the card approves bounds,
-  and the sale is quoted afresh at approval, at most three quotes, signed hands-free and checked
-  by the account's own `isValidSignature` before it reaches Rysk.
-- **Selling is always tried, and stops cleanly where the Butler cannot sign as the account.**
-  Before any card, `open` has the Butler sign a check as the HyperEVM account
-  (`bevo-wallet sign-typed-data --auto-execute --smart-account --hands-free-only`, typed data that
-  approves nothing). Where the Butler would ask first (a chat) it files nothing and the sale answers
-  "selling on Rysk from chat isn't available on this Butler yet ... A duty can sell from its own
-  wallet". An older Butler, the feature switched off, a refused request or a card instead of a
-  signature answers "selling on Rysk isn't available on this Butler yet" with nothing filed; a
-  refused `Confirmation` sells nothing, and the `Confirmation` is asked hands-free-only too. The skill never builds an envelope. `account` reports what the last
-  check found (`selling.available`).
-- **Card words in en, ko and zh**: the summary, every reading row and the purpose. The summary names
-  the put only (the least premium is its own row), so every row fits the card's 80 characters with
-  the longest real values.
-- **The background run's notes in en, ko and zh**: the sale, may-have-sold, nothing sold and
-  could-not-finish.
+- **A sale from chat is one card: Rysk's own `Confirmation`**, signed as the HyperEVM account
+  (`bevo-wallet sign-typed-data --smart-account`). When the margin pool's allowance is short, its
+  card comes first and no quote is asked for until it is in. Then a fresh quote of exactly this
+  put, paying at least the agreed floor after Rysk's fee and with at least 30 s to live, goes on
+  the card; its purpose and reading rows (en/ko/zh, within the card's limits with the longest real
+  values) give the option, size, premium received after `/api/gas`, collateral, and the time the
+  price holds until. A background run sends it the moment the owner approves, after the account's
+  own `isValidSignature`, only while the quote has 10 s left; approved later, nothing is sent and
+  the owner is told "the price expired before approval; nothing sold — ask again for a new price".
+  Nothing re-quotes or files a new card by itself. The Butler offers no way to withdraw a card whose
+  price died, so the background run stays until the card's own 30 minutes are up to refuse a late
+  signature.
+- **Selling is always tried.** A Butler that does not know `--smart-account`, has it switched off
+  (`SMART_ACCOUNT_SIGNING_OFF`) or refuses the `Confirmation` answers "selling on Rysk isn't
+  available on this Butler yet" with nothing filed. `account` reports what the last sale found
+  (`selling.available`).
+- **A duty's own wallet sells with no card**: it approves the bounds itself, signs a check and then
+  the `Confirmation` with `--smart-account --hands-free-only`, at most three quotes inside the
+  bounds, each checked by `isValidSignature` before it reaches Rysk.
+- **Card words in en, ko and zh**: the purpose and every reading row.
+- **The background run's notes in en, ko and zh**: the price card filed after the allowance, the
+  sale, the price expired before approval, may-have-sold, nothing sold and could-not-finish.
 - **Deposit and withdraw are `acp trade` moves** between Base and the HyperEVM account, never
   under $2; `withdraw` takes exactly one of `--amount` and `--all`, `--all` to USDC's 6 decimals.
 - **`ready`**, a duty's resumable setup: one deposit to its own account, then `ready`.

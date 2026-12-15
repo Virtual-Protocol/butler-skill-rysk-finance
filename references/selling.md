@@ -62,17 +62,18 @@ In this order, from the quote's fields only:
 2. **What they get:** `net_premium_usd` after Rysk's fee (`fee_usd`); "no Virtuals platform
    fee". The collateral, `collateral.amount` USDC, is locked until `expiry_utc`.
 3. **The yield**, last: `apr_pct` a year, "if you kept doing this".
-4. **The card:** a quote lives about a minute (`valid_for_seconds`), so the card approves a
-   floor, `min_premium_usd` unless they name another, and Butler asks Rysk again when they
-   approve.
+4. **The card:** a Rysk price lives under a minute (`valid_for_seconds`), so the card
+   carries a fresh one, Rysk's own confirmation, to approve at once; approved late, nothing
+   is sold. It is filed only if it still pays at least the floor, `min_premium_usd` unless
+   they name another.
 5. **The question**, alone: *"Happy to own 0.5 ETH at $1,400 on 11 December?"*
 
 ## Filing
 
 SKILL.md step 5's `open` line, with this quote's `instrument`, `size` and `collateral.amount`,
-and the floor they agreed. The first sale for that much collateral adds a card that lets
-Rysk's margin pool draw it from their HyperEVM account; later sales that fit inside what is
-already allowed file one card only.
+and the floor they agreed. The first sale for that much collateral first files a card that
+lets Rysk's margin pool draw it from their HyperEVM account; the price card follows once it is
+approved. Later sales that fit inside what is already allowed file the price card only.
 
 ## Say to the owner
 

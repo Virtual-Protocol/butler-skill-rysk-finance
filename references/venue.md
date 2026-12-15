@@ -27,7 +27,8 @@ minutes. Nothing is set aside for Rysk until a sale locks it, so USDC there is t
 move at any time.
 
 The sale itself files the card that lets Rysk's margin pool draw the put's collateral (a
-sponsored send from the HyperEVM account), only when what it already allows is short.
+sponsored send from the HyperEVM account), only when what it already allows is short, and
+before the price card.
 
 ## Settling
 

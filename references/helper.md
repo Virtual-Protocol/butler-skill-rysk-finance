@@ -45,8 +45,8 @@ An amount under Rysk's minimum is `tradeable: false`, `size` 0 and `min_size`, w
 | --- | --- | --- |
 | `exercise` | the put's delta is past 0.35: it will probably be exercised, a likely purchase rather than idle cash earning | offer it with its `text`; on their yes, quote with `--waive exercise` and file `open` with `--waive exercise` |
 
-The sale re-checks it when it is carried out: a put that moved past 0.35 since the card was
-filed is not sold unless it was waived. Notes (`apr_pct` under 4%, an amount that
+The sale checks it again before the price card when the allowance card came first, and a
+duty before each sale: a put that moved past 0.35 is not sold unless it was waived. Notes (`apr_pct` under 4%, an amount that
 does not land exactly, a fee that could not be read) are said, never stopping it.
 
 ## Ticker and settlement

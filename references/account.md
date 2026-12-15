@@ -14,7 +14,7 @@ python3 "${BEVO_SKILLS_DIR:-$HOME/skills}/rysk-finance/scripts/rysk.py" account
 | `selling.available` | `false` when the last sale found this Butler cannot sign for the HyperEVM account (`why` says so); `true` once one could; `null` before any sale. A sale always checks again |
 | `account.account` | the owner's HyperEVM account: never an address to send to by hand |
 | `account.usdc` | USDC in it, all free for a new put: an open put's collateral already sits with Rysk |
-| `account.approvedToRyskUsd` | USDC Rysk's margin pool may still draw; a later sale inside it files no second card |
+| `account.approvedToRyskUsd` | USDC Rysk's margin pool may still draw; a later sale inside it needs no allowance card |
 | `account.lockedForPutsUsd` | collateral behind puts Rysk has not settled yet |
 | `account.positions` | puts not settled yet: open, or expired and waiting for Rysk. Each `summary` is said as written |
 | `account.settled` | puts settled in the last 14 days: what came back (`received`) and whether the asset was delivered (`assigned`) |
