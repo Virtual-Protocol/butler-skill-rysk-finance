@@ -104,6 +104,8 @@ class World:
         self.cards = []
         self.smart_account = {"*": "signed"}
         self.account_signs = []
+        #: Typed data a running duty's own wallet signed at once, not as the account.
+        self.duty_signs = []
         self.commands = []
         self.ledger = {}
         self.signed_cards = set()
@@ -195,9 +197,13 @@ class World:
             typed = json.loads(self.flag(argv, "--data"))
             key = self.flag(argv, "--idempotency-key")
             if "--smart-account" in argv:
-                return self.sign_as_smart_account(typed, key)
+                return self.sign_as_smart_account(typed, key, argv)
             if typed["primaryType"] == "Confirmation":
                 raise AssertionError("a Confirmation is signed only as the account")
+            if "--sign-by-duty-wallet" in argv and "--auto-execute" in argv:
+                self.duty_signs.append(typed)
+                return {"status": "signed", "idempotencyKey": key,
+                        "signature": rail.sign_digest(self.owner_key, rail.typed_digest(typed))}
             self.ledger[key] = {"approvalStatus": "pending", "approvalId": 7}
             self.cards.append((key, typed, argv))
             return {"status": "manual_signing_required", "approvalId": 7, "idempotencyKey": key}
@@ -234,19 +240,31 @@ class World:
         # A server that does not know --hands-free-only files the card anyway.
         "card": (0, {"status": "manual_signing_required", "ok": True, "asked": True, "approvalId": 11}),
         "down": (1, {"status": "refused", "ok": False, "code": "HTTP_503", "httpStatus": 503, "error": "HTTP 503"}),
+        "pending_limit": (1, {"status": "refused", "ok": False, "code": "SIGN_PENDING_LIMIT", "httpStatus": 429,
+                              "error": "3 signature cards are already waiting"}),
     }
 
-    def sign_as_smart_account(self, typed, key):
+    def sign_as_smart_account(self, typed, key, argv):
+        """As the Butler answers: a running duty's own wallet signs at once; a chat files a card (or, with
+        --hands-free-only, answers that it would ask)."""
         self.account_signs.append(typed)
         mode = self.smart_account.get(typed["primaryType"], self.smart_account.get("*", "signed"))
         if mode != "signed":
             code, body = self.SMART_ACCOUNT_ANSWERS[mode]
             return code, json.dumps({"idempotencyKey": key, **body})
+        if "--sign-by-duty-wallet" not in argv:
+            if "--hands-free-only" in argv:
+                code, body = self.SMART_ACCOUNT_ANSWERS["would_ask"]
+                return code, json.dumps({"idempotencyKey": key, **body})
+            self.ledger[key] = {"approvalStatus": "pending", "approvalId": 12}
+            self.cards.append((key, typed, argv))
+            return {"status": "manual_signing_required", "approvalId": 12, "idempotencyKey": key}
         digest = rail.typed_digest(typed)
         return {"status": "signed", "signature": rail.sign_digest(self.owner_key, digest), "idempotencyKey": key}
 
     def sign_card(self, key=None, signer_key=None):
-        """The owner approves the last approval card (or `key`'s)."""
+        """The owner approves the last card (or `key`'s); a card signed as the account carries the owner's
+        signature here, which the fake account's isValidSignature takes."""
         key, typed, _ = next(c for c in reversed(self.cards) if key is None or c[0] == key)
         sig = rail.sign_digest(signer_key or self.owner_key, rail.typed_digest(typed))
         self.ledger[key] = {"approvalStatus": "confirmed", "approvalOutcome": {"signature": sig}}

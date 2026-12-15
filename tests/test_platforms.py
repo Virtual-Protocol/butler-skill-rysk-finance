@@ -29,6 +29,7 @@ class Base(unittest.TestCase):
         self.spawned = []
         popen = lambda argv, **kw: self.spawned.append(list(argv)) or types.SimpleNamespace(pid=os.getpid())
         self.stack.enter_context(mock.patch.object(rail.subprocess, "Popen", popen))
+        self.w.allowance[TAKER.lower()] = 700 * 10 ** 6
 
     def tearDown(self):
         self.stack.close()
@@ -56,7 +57,6 @@ class Base(unittest.TestCase):
 
     def approve(self):
         self.w.sign_card()
-        self.w.approve_tx("k1:allow")
 
 
 class Refresh(Base):
@@ -84,7 +84,7 @@ class Refresh(Base):
         self.assertEqual(self.syncs(), [(rail.SETTLE_SEC, SYNC)])
 
     def test_nothing_sold_refreshes_nothing(self):
-        self.w.default_price = 1.0
+        self.w.accept_signature = False
         self.run_cli(*OPEN)
         self.approve()
         self.assertEqual(self.background(*OPEN), 2)

@@ -91,7 +91,7 @@ class Languages(unittest.TestCase):
         return sorted(f for _, f, _, _ in string.Formatter().parse(text) if f)
 
     def test_every_language_has_englishs_keys_and_placeholders(self):
-        for table in (rysk.SUMMARY, rysk.READING):
+        for table in (rysk.SALE, rysk.SUMMARY, rysk.READING):
             for lang in ("ko", "zh"):
                 self.assertEqual(set(table[lang]), set(table["en"]), lang)
                 for key, text in table["en"].items():
@@ -114,7 +114,8 @@ class Languages(unittest.TestCase):
             with w.install(), mock.patch.object(rail, "notify", sent.append), \
                     contextlib.redirect_stdout(io.StringIO()):
                 seen[code] = rail.outcome_line(sold)
-                for exc in (rysk.Anomaly("maybe"), rail.Refused("the quote died"), rail.Unreadable("down")):
+                for exc in (rysk.Anomaly("maybe"), rail.Refused("the quote died"), rail.Unreadable("down"),
+                            rysk.PriceExpired(rysk.PRICE_EXPIRED)):
                     def run(args, exc=exc):
                         raise exc
                     rail.await_card(run, mock.Mock(op="x"), rysk.Anomaly, "k")
@@ -128,9 +129,14 @@ class Languages(unittest.TestCase):
         self.assertIn("the quote died", seen["ko-KR:others"][1])
         self.assertIn("请停止", seen["zh-CN:others"][0])
         self.assertIn("Nothing was sold", seen["en:others"][1])
+        self.assertEqual(seen["en:others"][3], "The price expired before approval; nothing sold — ask again for a "
+                                               "new price.")
+        self.assertIn("만료", seen["ko-KR:others"][3])
+        self.assertIn("过期", seen["zh-CN:others"][3])
 
     def test_no_korean_particle_after_a_placeholder(self):
-        for text in (list(rysk.SUMMARY["ko"].values()) + list(rysk.READING["ko"].values())
+        for text in (list(rysk.SALE["ko"].values()) + list(rysk.SUMMARY["ko"].values())
+                     + list(rysk.READING["ko"].values())
                      + list(rail.NOTES["ko"].values())):
             self.assertIsNone(re.search(r"\}(을|를|이|가|은|는)", text), text)
 
@@ -139,27 +145,47 @@ class Languages(unittest.TestCase):
         for code in ("en", "ko-KR", "zh"):
             w = World()
             w.locale = code
+            w.allowance[fakes.TAKER.lower()] = 700 * 10 ** 6
             with w.install(), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(rysk.main(["open", "--instrument", "ETH-11DEC26-1400-P", "--size", "0.5",
                                             "--min-premium", "9", "--max-collateral", "700",
                                             "--idempotency-key", "k:" + code]), 0)
-            _, typed, argv = w.cards[-1]
-            seen[code] = (typed["message"]["summary"], json.loads(argv[argv.index("--reading") + 1]),
-                          argv[argv.index("--purpose") + 1], typed["message"]["collateral"])
-        self.assertIn("Sell 0.5 ETH", seen["en"][0])
-        self.assertIn("풋 매도", seen["ko-KR"][0])
-        self.assertIn("卖出", seen["zh"][0])
-        self.assertIn("담보", seen["ko-KR"][1])
-        self.assertIn("抵押", seen["zh"][1])
-        self.assertIn("Collateral", seen["en"][1])
-        self.assertNotEqual(seen["en"][2], seen["ko-KR"][2])
-        self.assertNotEqual(seen["en"][2], seen["zh"][2])
-        self.assertIn("만기까지", seen["ko-KR"][3])
-        for summary, reading, purpose, _ in seen.values():
+            [(_, typed, argv)] = w.cards
+            self.assertEqual(typed["primaryType"], "Confirmation")
+            seen[code] = (json.loads(argv[argv.index("--reading") + 1]), argv[argv.index("--purpose") + 1])
+        self.assertIn("Collateral", seen["en"][0])
+        self.assertIn("담보", seen["ko-KR"][0])
+        self.assertIn("抵押", seen["zh"][0])
+        self.assertIn("풋 매도", seen["ko-KR"][1])
+        self.assertIn("卖出", seen["zh"][1])
+        self.assertIn("$9.66", seen["ko-KR"][0]["수령액"])
+        self.assertIn("$9.66", seen["zh"][0]["您收到"])
+        for reading, purpose in seen.values():
             self.assertLessEqual(len(purpose), 140)
-            self.assertLessEqual(len(reading), 8)
+            self.assertEqual(len(reading), 8)
             self.assertTrue(all(len(k) <= 40 and 0 < len(v) <= 80 for k, v in reading.items()))
 
+    def test_every_sale_card_row_fits_with_the_longest_real_values(self):
+        # Rysk lists strikes from under a cent (PUMP) to six figures (BTC); sizes run to 8 decimals.
+        cases = [("BTC", 120000, "0.123456", 12345.67, 1234567.89), ("FARTCOIN", 0.000123, "123456.12345678",
+                                                                    99999.99, 999999.99),
+                 ("HYPE", 56.5, "12345.123456", 99999.99, 1234567.89)]
+        expiry = 1798185600
+        for lang in ("en", "ko", "zh"):
+            for asset, strike, size, net, collateral in cases:
+                intent = {"size": float(size), "size_text": size, "underlying": asset, "strike": strike}
+                words = rysk.sale_words(intent, expiry, net, 1234.56, collateral, fakes.TAKER, fakes.NOW + 58,
+                                        now=fakes.NOW)
+                purpose, reading = rysk.sale_card(lang, words)
+                self.assertLessEqual(len(reading), 8)
+                for label, value in reading.items():
+                    self.assertLessEqual(len(label), 40, (lang, label))
+                    self.assertTrue(0 < len(value) <= 80, (lang, value, len(value)))
+                    self.assertNotIn("\n", value)
+                self.assertLessEqual(len(purpose), 140, (lang, purpose))
+                self.assertIn(size, purpose)
+                self.assertIn(rail.checksummed(fakes.TAKER), " ".join(reading.values()))
+                self.assertIn("48", " ".join(reading.values()), "approve within 58 - 10 s")
 
     def test_every_row_fits_the_card_with_the_longest_real_values(self):
         # Rysk lists strikes from under a cent (PUMP) to six figures (BTC); sizes run to 8 decimals.

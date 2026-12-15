@@ -1,5 +1,5 @@
 """What every rysk.py command shares: Butler's own commands, HyperEVM reads, EIP-712 hashing and
-signature checks, the owner's approval card and the background run that finishes it, and the
+signature checks, the cards the owner signs and the background run that finishes them, and the
 Platforms refresh.
 
 Rysk has no account. The taker is the wallet's own HyperEVM smart account (an Alchemy Modular
@@ -8,9 +8,10 @@ collateral from it and pays the premium into it. So a deposit moves the wallet's
 into that account (`acp trade`), a withdrawal moves it back, and nothing in between is fenced off
 for Rysk until a sale locks it.
 
-The approval card: each sale is typed data (`VenueAction`) the wallet signs on a card. It is
-signed by nothing on-chain; this skill checks the signature recovers to the wallet over exactly
-the action it stored, then carries the action out itself.
+A sale from chat is one card: Rysk's own `Confirmation`, signed as the HyperEVM account. A duty's
+own wallet approves its sale with typed data (`VenueAction`) it signs hands-free, which nothing
+on-chain reads; this skill checks the signature recovers to the wallet over exactly the action it
+stored, then carries the action out itself.
 """
 
 import hashlib
@@ -531,7 +532,8 @@ def read_request(key, route):
 
 
 def card_result(key):
-    """("signed", outcome), ("waiting", None) or ("refused", why) for one sign card."""
+    """("signed", outcome), ("waiting", None), ("refused", why) for a card turned down or lapsed, or
+    ("failed", why) for one approved that the Butler could not sign."""
     for attempt in range(16):
         read = read_request(key, "execute")
         outcome = read.get("approvalOutcome") or {}
@@ -542,7 +544,9 @@ def card_result(key):
         if status not in ("approved", "signing", "executing") or attempt == 15:
             break
         time.sleep(0.5)
-    if read.get("state") == "not_found" or status in ("rejected", "failed", "expired"):
+    if status == "failed":
+        return "failed", read.get("approvalFailureReason") or status
+    if read.get("state") == "not_found" or status in ("rejected", "expired"):
         return "refused", read.get("approvalFailureReason") or status or "not found"
     return "waiting", None
 
@@ -577,6 +581,10 @@ SMART_ACCOUNT_FLAG = "--smart-account"
 HANDS_FREE_FLAG = "--hands-free-only"
 
 
+#: The owner already has this many sign cards waiting, and the Butler files no more.
+PENDING_LIMIT = "SIGN_PENDING_LIMIT"
+
+
 def sign_as_smart_account(typed, key, purpose):
     """Rysk's taker is the smart account, so its signature is the account's (ERC-1271): the Butler signs
     `typed` as that account, hands-free; the skill sends the typed data as it is, never an envelope.
@@ -588,6 +596,21 @@ def sign_as_smart_account(typed, key, purpose):
     argv = (["bevo-wallet", "sign-typed-data", "--data", json.dumps(typed), "--chain-id", str(HYPEREVM),
              "--purpose", purpose[:140], "--idempotency-key", key, "--auto-execute", SMART_ACCOUNT_FLAG,
              HANDS_FREE_FLAG] + wallet_flag() + ["--json"])
+    return _account_answer(argv)
+
+
+def file_account_card(typed, key, purpose, reading):
+    """The owner's card to sign `typed` as the wallet's smart account, `reading` shown beside its fields.
+    ("card", approval id) once filed; ("signed", signature) where the Butler signed at once; ("busy",
+    why) when the owner already has as many sign cards waiting as the Butler allows; ("refused", why)
+    when it will not sign as the account (as `sign_as_smart_account`). Raises Unreadable likewise."""
+    argv = (["bevo-wallet", "sign-typed-data", "--data", json.dumps(typed), "--chain-id", str(HYPEREVM),
+             "--purpose", purpose[:140], "--reading", json.dumps(reading, ensure_ascii=False),
+             "--idempotency-key", key, SMART_ACCOUNT_FLAG] + wallet_flag() + ["--json"])
+    return _account_answer(argv)
+
+
+def _account_answer(argv):
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -608,7 +631,9 @@ def sign_as_smart_account(typed, key, purpose):
         found = re.search(r"\((\w+)\)", str(body.get("error") or ""))
         return "would_ask", found.group(1) if found else "it would ask first"
     if status in ("manual_signing_required", "pending_approval", "manual") or body.get("asked"):
-        return "card", "it filed a card instead of signing at once"
+        return "card", body.get("approvalId")
+    if body.get("code") == PENDING_LIMIT:
+        return "busy", str(body.get("error") or PENDING_LIMIT)[:200]
     http = body.get("httpStatus")
     if status in ("unknown_outcome", "conflict") or (isinstance(http, int) and (http >= 500 or http == 429)):
         raise Unreadable("bevo-wallet sign-typed-data: %s" % (body.get("error") or status))
@@ -970,14 +995,11 @@ def request_approval(key, rows, payload, purpose, reading=None, now=None):
 
 def approval_waiting(state, approval_id=None):
     rows = ["%s: %s" % (label, value) for label, value in state["rows"]]
-    extra = state.get("payload", {}).get("allow_key")
-    cards = ("An approval card shows exactly what I will do: %s. A second card lets Rysk draw that collateral "
-             "from your HyperEVM account. Approve both" if extra else
-             "An approval card shows exactly what I will do: %s. Approve it") % state["rows"][0][1]
     return {"ready": False, "waiting_for": "approval", "sign_key": state["card_key"], "approval_id": approval_id,
             "approval": rows,
-            "card_line": "%s before %s and run the same command again; nothing happens until then."
-                         % (cards, time.strftime("%H:%M UTC", time.gmtime(state["expires_sec"])))}
+            "card_line": "An approval card shows exactly what I will do: %s. Approve it before %s and run the same "
+                         "command again; nothing happens until then."
+                         % (state["rows"][0][1], time.strftime("%H:%M UTC", time.gmtime(state["expires_sec"])))}
 
 
 def verify_approval(state, wallet, outcome, now=None):
@@ -1015,7 +1037,7 @@ def approve(rows, key, wallet, payload=None, purpose="Approve this action", read
             end_approval(key, why, unsigned=True)
             raise Unsigned(why)
         return "waiting", approval_waiting(state)
-    if result == "refused":
+    if result in ("refused", "failed"):
         why = "the approval card was not signed (%s); nothing was done" % value
         end_approval(key, why, unsigned=True)
         raise Unsigned(why)
@@ -1075,22 +1097,27 @@ class key_lock:
 #: The background run's pace reading the card, (seconds since the card was filed, seconds between reads):
 #: the status reads share 60 a minute with every other read Butler makes.
 WATCH_PACE = ((90, 1.5), (600, 5), (None, 15))
-WATCH_MAX_SEC = APPROVAL_TTL_SEC + 60
+#: The Butler expires a sign card left pending this long. Nothing can withdraw one sooner, so the
+#: background run stays until then to refuse a signature that comes after the price died.
+CARD_PENDING_SEC = 30 * 60
+#: A sale card can wait for the allowance card first (10 minutes), then stand for CARD_PENDING_SEC.
+WATCH_MAX_SEC = 10 * 60 + CARD_PENDING_SEC + 120
 WATCH_ENV = "RYSK_FINANCE_WATCH"
 #: Unreadable answers in a row before the background run gives up and says so.
 WATCH_FAILS = 5
 
 
 def _attempt(run, args, anomaly):
-    """(exit code, JSON out, stderr line, whether the owner's card went unsigned)."""
+    """(exit code, JSON out, stderr line, whether the owner's card went unsigned, the note a refusal
+    names for the owner or None)."""
     try:
-        return 0, run(args), None, False
+        return 0, run(args), None, False, None
     except anomaly as exc:
-        return 3, getattr(exc, "out", None), "anomaly: %s" % exc, False
+        return 3, getattr(exc, "out", None), "anomaly: %s" % exc, False, None
     except (Refused, ValueError) as exc:
-        return 2, None, "refused: %s" % exc, isinstance(exc, Unsigned)
+        return 2, None, "refused: %s" % exc, isinstance(exc, Unsigned), getattr(exc, "note", None)
     except Unreadable as exc:
-        return 1, None, "error: %s" % exc, False
+        return 1, None, "error: %s" % exc, False, None
 
 
 def _alive(pid):
@@ -1143,20 +1170,29 @@ NOTES = {
            "maybe": "Stop: the sale you approved on Rysk may have gone through, but its outcome could not be "
                     "confirmed. Ask me to check your Rysk account before doing anything else.",
            "nothing": "Nothing was sold on Rysk: {why}",
-           "unfinished": "I could not finish what you approved on Rysk yet ({why}). Ask me and I will try again."},
+           "unfinished": "I could not finish what you approved on Rysk yet ({why}). Ask me and I will try again.",
+           "card": "Rysk's price is on a card: sell {size} {asset} of the {strike} put, you receive {net}. Approve "
+                   "before {until} UTC (about {secs} s); later, nothing is sold.",
+           "expired": "The price expired before approval; nothing sold — ask again for a new price."},
     "ko": {"sold": "완료: Rysk에서 {instrument} {size} 매도, 개당 {price}. Rysk 수수료 후 {net} 수령, "
                    "담보 {collateral} USDC는 만기까지 묶여 있어요.",
            "done": "완료: Rysk에서 승인한 작업이 처리되었어요.",
            "maybe": "중지: Rysk에서 승인한 매도가 처리되었을 수 있지만 결과를 확인하지 못했어요. 다른 작업 전에 "
                     "Rysk 계정 확인을 요청해 주세요.",
            "nothing": "Rysk에서 매도된 것은 없어요: {why}",
-           "unfinished": "승인한 Rysk 작업을 아직 마치지 못했어요 ({why}). 요청하시면 다시 시도할게요."},
+           "unfinished": "승인한 Rysk 작업을 아직 마치지 못했어요 ({why}). 요청하시면 다시 시도할게요.",
+           "card": "Rysk 가격 카드가 올라왔어요: {asset} {strike} 풋 {size} 매도, {net} 수령. {until} UTC 전"
+                   "(약 {secs}초)에 승인해 주세요. 늦으면 매도되지 않아요.",
+           "expired": "승인 전에 가격이 만료되어 매도된 것은 없어요. 새 가격을 원하시면 다시 요청해 주세요."},
     "zh": {"sold": "完成：已在 Rysk 卖出 {size} {instrument}，每个 {price}；扣除 Rysk 费用后您收到 {net}，"
                    "{collateral} USDC 锁定至到期。",
            "done": "完成：您在 Rysk 批准的操作已执行。",
            "maybe": "请停止：您在 Rysk 批准的卖出可能已成交，但无法确认结果。请先让我核实您的 Rysk 账户，再做其他操作。",
            "nothing": "Rysk 上没有卖出任何东西：{why}",
-           "unfinished": "我还没能完成您在 Rysk 批准的操作（{why}）。告诉我，我会再试。"},
+           "unfinished": "我还没能完成您在 Rysk 批准的操作（{why}）。告诉我，我会再试。",
+           "card": "Rysk 报价卡片已就绪：卖出 {size} {asset} 行权价 {strike} 的看跌期权，收到 {net}。请在 {until} UTC "
+                   "前（约 {secs} 秒）批准，逾期不会卖出。",
+           "expired": "批准前报价已过期，没有卖出任何东西。如需新价格，请重新询价。"},
 }
 
 
@@ -1381,16 +1417,23 @@ def _after(args, code, out):
 
 def await_card(run, args, anomaly, key):
     """The background run: the same command, again and again at `WATCH_PACE` while it waits on the owner,
-    then once it has done (or refused) what they approved, a note saying so. An unsigned card ends quietly."""
-    start, fails = time.time(), 0
+    then once it has done (or refused) what they approved, a note saying so. An unsigned card ends quietly.
+    A card it filed itself (`announce`) is said the moment it is filed."""
+    start = paced_from = time.time()
+    fails = 0
     while True:
         with key_lock(key):
-            code, out, why, unsigned = _attempt(run, args, anomaly)
+            code, out, why, unsigned, named = _attempt(run, args, anomaly)
+        if code == 0 and (out or {}).get("announce"):
+            notify(out.pop("announce"))
+            # A card filed now has a price that lives under a minute: read it at the quick pace again.
+            paced_from = time.time()
         age = time.time() - start
         waiting = code == 0 and (out or {}).get("waiting_for")
         if (waiting or code == 1) and age < WATCH_MAX_SEC and fails < WATCH_FAILS:
             fails = fails + 1 if code == 1 else 0
-            time.sleep(next(pace for until, pace in WATCH_PACE if until is None or age < until))
+            since = time.time() - paced_from
+            time.sleep(next(pace for until, pace in WATCH_PACE if until is None or since < until))
             continue
         break
     print(json.dumps({"code": code, "out": out, "why": why}))
@@ -1402,7 +1445,7 @@ def await_card(run, args, anomaly, key):
     elif code == 3:
         notify(note("maybe"))
     elif code == 2:
-        notify(note("nothing", why=why.split(": ", 1)[-1]))
+        notify(note(named) if named else note("nothing", why=why.split(": ", 1)[-1]))
     else:
         notify(note("unfinished", why=why.split(": ", 1)[-1]))
     return code
@@ -1427,7 +1470,9 @@ def serve(run, args, anomaly, show=None):
     if key and os.environ.get(WATCH_ENV):
         return await_card(run, args, anomaly, key)
     with key_lock(key):
-        code, out, why, _ = _attempt(run, args, anomaly)
+        code, out, why, _, _ = _attempt(run, args, anomaly)
+    if code == 0 and out:
+        out.pop("announce", None)
     if code == 0 and key and out.get("waiting_for"):
         out = watch(out, key)
     print((show or (lambda o: json.dumps(o, indent=2, ensure_ascii=False)))(envelope(code, out, why)))
