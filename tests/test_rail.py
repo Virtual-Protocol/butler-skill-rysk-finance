@@ -82,8 +82,41 @@ class Languages(unittest.TestCase):
                 for key, text in table["en"].items():
                     self.assertEqual(self.fields(table[lang][key]), self.fields(text), (lang, key))
 
+    def test_every_note_has_englishs_keys_and_placeholders(self):
+        for lang in ("ko", "zh"):
+            self.assertEqual(set(rail.NOTES[lang]), set(rail.NOTES["en"]), lang)
+            for key, text in rail.NOTES["en"].items():
+                self.assertEqual(self.fields(rail.NOTES[lang][key]), self.fields(text), (lang, key))
+
+    def test_the_background_runs_notes_in_each_language(self):
+        sold = {"op": "open", "instrument": "ETH-11DEC26-1400-P", "filled_size": 0.5, "avg_price": 19.32,
+                "net_usd": 9.54, "collateral_usdc": "700"}
+        seen = {}
+        for code in ("en", "ko-KR", "zh-CN"):
+            w = World()
+            w.locale = code
+            sent = []
+            with w.install(), mock.patch.object(rail, "notify", sent.append), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                seen[code] = rail.outcome_line(sold)
+                for exc in (rysk.Anomaly("maybe"), rail.Refused("the quote died"), rail.Unreadable("down")):
+                    def run(args, exc=exc):
+                        raise exc
+                    rail.await_card(run, mock.Mock(op="x"), rysk.Anomaly, "k")
+            seen[code + ":others"] = sent
+        self.assertEqual(seen["en"], "Done: sold 0.5 ETH-11DEC26-1400-P on Rysk at $19.32 each; you received $9.54 "
+                                     "after Rysk's fee, and 700 USDC is locked until it expires.")
+        self.assertIn("매도", seen["ko-KR"])
+        self.assertIn("$9.54", seen["ko-KR"])
+        self.assertIn("卖出", seen["zh-CN"])
+        self.assertIn("중지", seen["ko-KR:others"][0])
+        self.assertIn("the quote died", seen["ko-KR:others"][1])
+        self.assertIn("请停止", seen["zh-CN:others"][0])
+        self.assertIn("Nothing was sold", seen["en:others"][1])
+
     def test_no_korean_particle_after_a_placeholder(self):
-        for text in list(rysk.SUMMARY["ko"].values()) + list(rysk.READING["ko"].values()):
+        for text in (list(rysk.SUMMARY["ko"].values()) + list(rysk.READING["ko"].values())
+                     + list(rail.NOTES["ko"].values())):
             self.assertIsNone(re.search(r"\}(을|를|이|가|은|는)", text), text)
 
     def test_a_card_in_each_language(self):

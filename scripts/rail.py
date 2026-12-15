@@ -1125,13 +1125,44 @@ def money_text(value):
     return "$%.2f" % value
 
 
+#: The background run's notes to the owner, by app language: the skill speaks here, not the agent.
+NOTES = {
+    "en": {"sold": "Done: sold {size} {instrument} on Rysk at {price} each; you received {net} after Rysk's fee, "
+                   "and {collateral} USDC is locked until it expires.",
+           "done": "Done: what you approved on Rysk went through.",
+           "maybe": "Stop: the sale you approved on Rysk may have gone through, but its outcome could not be "
+                    "confirmed. Ask me to check your Rysk account before doing anything else.",
+           "nothing": "Nothing was sold on Rysk: {why}",
+           "unfinished": "I could not finish what you approved on Rysk yet ({why}). Ask me and I will try again."},
+    "ko": {"sold": "완료: Rysk에서 {instrument} {size} 매도, 개당 {price}. Rysk 수수료 후 {net} 수령, "
+                   "담보 {collateral} USDC는 만기까지 묶여 있어요.",
+           "done": "완료: Rysk에서 승인한 작업이 처리되었어요.",
+           "maybe": "중지: Rysk에서 승인한 매도가 처리되었을 수 있지만 결과를 확인하지 못했어요. 다른 작업 전에 "
+                    "Rysk 계정 확인을 요청해 주세요.",
+           "nothing": "Rysk에서 매도된 것은 없어요: {why}",
+           "unfinished": "승인한 Rysk 작업을 아직 마치지 못했어요 ({why}). 요청하시면 다시 시도할게요."},
+    "zh": {"sold": "完成：已在 Rysk 卖出 {size} {instrument}，每个 {price}；扣除 Rysk 费用后您收到 {net}，"
+                   "{collateral} USDC 锁定至到期。",
+           "done": "完成：您在 Rysk 批准的操作已执行。",
+           "maybe": "请停止：您在 Rysk 批准的卖出可能已成交，但无法确认结果。请先让我核实您的 Rysk 账户，再做其他操作。",
+           "nothing": "Rysk 上没有卖出任何东西：{why}",
+           "unfinished": "我还没能完成您在 Rysk 批准的操作（{why}）。告诉我，我会再试。"},
+}
+
+
+def note(name, **values):
+    """One note in the owner's language (English when it lacks one). `why` stays the helper's English."""
+    words = NOTES.get(locale()) or NOTES["en"]
+    return (words.get(name) or NOTES["en"][name]).format(**values)
+
+
 def outcome_line(out):
-    """One plain line for the owner: what the approved action did."""
+    """One plain line for the owner, in their language: what the approved action did."""
     if out.get("op") == "open" and out.get("instrument"):
-        return ("Done: sold %s %s on Rysk at %s each; you received %s after Rysk's fee, and %s USDC is locked "
-                "until it expires." % (out.get("filled_size"), out["instrument"], money_text(out.get("avg_price") or 0),
-                                       money_text(out.get("net_usd") or 0), out.get("collateral_usdc")))
-    return "Done: what you approved on Rysk went through."
+        return note("sold", size=out.get("filled_size"), instrument=out["instrument"],
+                    price=money_text(out.get("avg_price") or 0), net=money_text(out.get("net_usd") or 0),
+                    collateral=out.get("collateral_usdc"))
+    return note("done")
 
 
 def notify(line):
@@ -1359,13 +1390,11 @@ def await_card(run, args, anomaly, key):
     if code == 0:
         notify(outcome_line(out))
     elif code == 3:
-        notify("Stop: the sale you approved on Rysk may have gone through, but its outcome could not be confirmed. "
-               "Ask me to check your Rysk account before doing anything else.")
+        notify(note("maybe"))
     elif code == 2:
-        notify("Nothing was sold on Rysk: %s" % why.split(": ", 1)[-1])
+        notify(note("nothing", why=why.split(": ", 1)[-1]))
     else:
-        notify("I could not finish what you approved on Rysk yet (%s). Ask me and I will try again."
-               % why.split(": ", 1)[-1])
+        notify(note("unfinished", why=why.split(": ", 1)[-1]))
     return code
 
 
