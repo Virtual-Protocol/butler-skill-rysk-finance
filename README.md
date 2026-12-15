@@ -2,15 +2,15 @@
 
 The `rysk-finance` skill for [Butler](https://github.com/Virtual-Protocol/butler-skills):
 cash-secured puts on [Rysk](https://app.rysk.finance) V12 on HyperEVM, settled physically
-(sell a put for income, deposit, check, withdraw), and a duty that watches every put to its
-outcome. This README is for the people maintaining the repo. A butler receives `SKILL.md`,
+(sell a put for income, deposit, check, withdraw), with expiry and settlement notices from the
+Platforms sync. This README is for the people maintaining the repo. A butler receives `SKILL.md`,
 `references/**/*.md` and `scripts/**/*.py`.
 
 - **Version:** 0.1.0 (`SKILL.md`). What changed in each release: `CHANGELOG.md`.
 - **Registry name:** `rysk-finance`. Not listed in the hub's `skills.json` yet.
 - **Split from** `options-trading` 2.18.4, which served Derive, Paradex and Rysk from one skill
   through Butler's server (`acp options`). This skill uses no `acp options` command and no
-  `/options/*` route; it fires only when the owner names Rysk.
+  options route on the server; it fires only when the owner names Rysk.
 
 ## Where things live
 
@@ -21,9 +21,9 @@ itself. **Butler's server holds no Rysk code on this path.** The rails it uses a
 | --- | --- |
 | `bevo-read me`, `assets`, `request` | the wallet and locale, stablecoins to deposit, a card's outcome |
 | `acp trade` | deposit (Base to the HyperEVM account) and withdraw (back to Base) |
-| `bevo-wallet sign-typed-data` | the owner's approval card (`VenueAction`), and Rysk's `Confirmation` hands-free |
+| `bevo-wallet sign-typed-data` | the owner's approval card (`VenueAction`); with `--as-account`, a check and Rysk's `Confirmation`, hands-free, as the HyperEVM account |
 | `bevo-wallet send-transaction` | the USDC allowance to Rysk's margin pool, sent from the HyperEVM account |
-| `bevo-wallet signer` | whether the wallet in play signs typed data at once |
+| `bevo-wallet signer` | whether the owner set every signature to ask first |
 
 No venue credential: Rysk's reads are public and its sales are signed by the wallet. The skill
 declares `acp`, as `derive-xyz` and `aster-dex` do, for the moves.
@@ -31,56 +31,61 @@ declares `acp`, as `derive-xyz` and `aster-dex` do, for the moves.
 ## The taker
 
 Rysk has no account. The taker is the wallet's **HyperEVM smart account** (Alchemy Modular
-Account v2, the address Butler's server derives; `rail.smart_account` is
-the same CREATE2, pinned by a test). It holds the USDC, signs the
-allowance (a sponsored UserOp) and is the address Rysk's contract draws from and settles into.
-Its ERC-1271 check is what Rysk verifies a taker's signature with.
+Account v2, the factory's `getAddressSemiModular(owner, 0)`, the address Butler shows for chain
+999 and `bevo-read me` names; `rail.smart_account` works it out locally, and a test pins it to the
+factory's own answer for public test accounts). It holds the USDC, signs the allowance (a
+sponsored UserOp) and is the address Rysk's contract draws from and settles into. Its ERC-1271
+check is what Rysk verifies a taker's signature with.
 
 ## A sale
 
 Two runs of `rysk.py open`. Run 1 checks the put is listed against USDC on HyperEVM, the delta
-safeguard, the collateral cap and the account's USDC, files the allowance card when the margin
-pool's allowance is short, and files the `VenueAction` card (domain `Rysk`, chain 8453,
+safeguard, the collateral cap and the account's USDC, then asks the Butler to sign a check as the
+HyperEVM account (below), files the allowance card when the margin pool's allowance is short, and
+files the `VenueAction` card (domain `Rysk`, chain 8453,
 `verifyingContract` `0x` + 32 zeros + `7279736b`, "rysk"; summary, reading and purpose in
 en/ko/zh). Run 2 (the background run, the moment both are approved) asks Rysk for at most three
 fresh quotes, keeps one only if it is the exact put, alive at least 10 s and pays at least the
-floor after `/api/gas`, has the wallet sign the `Confirmation` hands-free, asks the account's
-own `isValidSignature` before sending anything, and confirms. An unanswered confirm is looked
-for in Rysk's positions for 30 s, then exit 3, never sent again.
+floor after `/api/gas`, has the Butler sign the `Confirmation` hands-free as the account, asks
+the account's own `isValidSignature` before sending anything, and confirms. An unanswered
+confirm is looked for in Rysk's positions for 30 s, then exit 3, never sent again.
+
+### Signing as the HyperEVM account
+
+Rysk checks the taker's signature with the smart account's ERC-1271 `isValidSignature`, and a quote
+lives 38 to 60 s, so the `Confirmation` is signed hands-free after the owner approved the sale's
+card. The skill asks `bevo-wallet sign-typed-data --auto-execute --as-account` with the plain typed
+data; the Butler signs as the account (it builds any wrapper the account needs: the skill never
+builds or sends an envelope), and the skill still asks the account's `isValidSignature` before
+anything reaches Rysk.
+
+Selling is always tried. Before filing any card, run 1 signs a check the same way: `SigningCheck`
+typed data on chain 999 under the skill's own placeholder contract (`0x` + 32 zeros + `7279736b`),
+naming the account and a one-time key, which approves nothing anywhere. If the Butler does not know
+`--as-account`, has it switched off, refuses the request (a refused type, a field limit, a
+validation error) or would file a card, the sale stops there with "selling on Rysk isn't available
+on this Butler yet" (or "would ask on a card") and nothing is filed. An owner who set every
+signature to ask first (`bevo-wallet signer` reason `butlerSendsAsk`) is refused before the check.
+If the check passes but the `Confirmation` itself is refused in run 2, nothing is sold. `account`
+reports the last check (`selling.available`: `true`, `false` with `why`, or `null` before any sale;
+kept a day in `$RYSK_FINANCE_HOME/signing.json`).
 
 ## Open before release
 
-- **Selling needs a server change (the signing path).** Rysk's taker is the HyperEVM smart
-  account, which signs only by ERC-1271 over `ReplaySafeHash(digest)` under its own domain.
-  Today `bevo-wallet sign-typed-data` signs as the EOA, refuses that envelope by name
-  and caps a type at 12 fields (`Confirmation` has 17). The EOA cannot be the
-  taker either: on HyperEVM every send goes from the smart account (no gas, no allowance from the
-  EOA), and a `Permit` is refused. So `open` is off (`ACCOUNT_SIGNING`, env
-  `RYSK_FINANCE_ACCOUNT_SIGNING=1` for tests) and refuses before any card. What it needs, generic,
-  in Butler's server and `bevo-wallet`: sign a skill's typed data **as the wallet's own smart account**
-  (`--as-account`, the flag the skill already sends): run every typed-data check on the inner
-  request (verifyingContract not one of the owner's accounts, no refused type), build the
-  `ReplaySafeHash` wrapper and the MAv2 `0x0000000000ff00` prefix itself, verify with
-  `isValidSignature`, hands-free under the same rules as typed data (wallet[1] with `autoExecute`,
-  or a live duty's own wallet), plus a field limit that lets `Confirmation`'s 17 flat fields
-  through for a skill's request. A card would be too late: a quote lives 38 to 60 s. This is the
-  one place an envelope would be signed, so it is an owner and architect decision, not a skill one.
-- **Platforms rows.** Butler's own options code writes an `app.rysk.finance` row keyed by
-  the main wallet (after an `acp options` card, and the old
-  `options-account` duty). This skill's sync writes the same host and account. Derive has
-  a switch to retire the server's rows; Rysk needs the same switch before
-  listing, or the two writers alternate.
-- **Allowance overlap with options-trading.** Both paths approve exactly a sale's collateral to
-  the margin pool. A sale on one path while the other is mid-sale overwrites the allowance; the
-  other sale then fails with nothing sold (never a loss), and options-trading's revoke after a
-  failed sale can zero this skill's allowance (its sale then answers "lets Rysk draw only 0").
+- **Selling needs the Butler to sign as the HyperEVM account** (`--as-account`, behind a flag on
+  the server, with a field limit that lets `Confirmation`'s 17 fields through). Until it is on, every
+  sale answers "isn't available on this Butler yet" before any card (above). Once it is on, sell one
+  small put on staging from a chat and from a duty's own wallet, and check the check signs at once.
+- **Allowance overlap with options-trading.** Both approve exactly one sale's collateral to the
+  margin pool, so a sale on one path during a sale on the other can fail with nothing sold. It ends
+  when options-trading stops selling on Rysk (2.19.0).
 - Allowance left after a sale that did not fill is kept for the next sale, not revoked (a revoke
   from the main wallet is another card). `account.approvedToRyskUsd` shows it.
-- `venue.py` treats free HyperEVM USDC as the wallet's own (Butler's withdraw-all sweeps smart
-  account chains); check at L3 that a duty wallet's HyperEVM USDC is swept.
-- A `rysk-put-seller` template (sell on a rule from a duty's own wallet) waits on selling; the
-  shape is in `references/duty.md`.
-- Card text in en/ko/zh is the skill's own; file one real card per language on staging.
+- A `rysk-put-seller` template (sell on a rule from a duty's own wallet) is a follow-up; the shape
+  is in `references/duty.md`.
+- **No copy trading yet** (`metadata.butler.copy`): a follow-up, after selling is live.
+- Card and note text in en/ko/zh is the skill's own; have a native speaker read the ko and zh, and
+  file one real card per language on staging.
 
 ## Moving from options-trading
 
@@ -88,15 +93,14 @@ Both skills run side by side until options-trading is de-listed. Nothing here wr
 path reads: state lives in `$RYSK_FINANCE_HOME` (`~/.rysk-finance`), never `~/.options-trading`,
 and no server row or route is touched.
 
-- **Same taker.** The old rail sold from the main wallet's HyperEVM account
-  ; so does this skill, so every old put, its collateral and any delivered asset
-  shows in `account` and the Platforms row. Free USDC is the account's balance; collateral backing
+- **Same taker.** The old rail sold from the main wallet's HyperEVM account; so does this skill,
+  so every old put, its collateral and any delivered asset shows in `account` and the Platforms
+  row. Free USDC is the account's balance; collateral backing
   a put is already in Rysk's margin pool and is never counted again. Nothing moves out of the
   account except the owner's own `withdraw`.
 - **Other wallets.** In a chat every card is the main wallet's, so `--wallet` is refused for
   anything but `account` unless `--auto-execute` runs it in that wallet's own duty. The old rail
-  had no Rysk account for a Butler wallet, so no old
-  duty wallet holds Rysk money; if one ever does, it settles back into that wallet at expiry and
+  had no Rysk account for a Butler wallet, so no old duty wallet holds Rysk money; if one ever does, it settles back into that wallet at expiry and
   its own withdraw-all sweeps it: never written off.
 - **Old duties** (`references/duty.md` § Old options duties): `options-lifecycle` and
   `options-account` are deleted without asking; any other options duty is asked about first, and
@@ -109,14 +113,17 @@ and no server row or route is touched.
   Rysk's own record), each once, in en, ko and zh, with `placedFrom` when a sale recorded it.
   The sync skips one a duty reports itself (`REPORTS_OWN_POSITIONS`, `REPORTS_POSITIONS`).
 - **Deleting a duty** (`scripts/venue.py`): `precheck` lists each unsettled put, not closable;
-  `withdraw` keeps each with its reason and moves nothing.
+  `withdraw` keeps each with its reason and moves nothing. The wallet's free USDC is not Rysk's: it
+  sits in the wallet's own HyperEVM account (`freeUsd` is 0 here), which Butler's own wallet read
+  counts and its withdraw-all sweeps (on HyperEVM it reads and sends from the smart account). A put
+  kept at teardown settles into the same account at expiry.
 
 ## The platforms row
 
 `scripts/portfolio.py` (`portfolio/v1`, keyless, no `bevo-*`): `valueUsd` is each unsettled put
-at the outcome it would settle to (settlement price once Rysk has one, spot before), as
-the old rail's worth; free HyperEVM USDC is left out (the wallet view counts it). Never
-sold on Rysk: `not_used`.
+at the outcome it would settle to (settlement price once Rysk has one, spot before); free
+HyperEVM USDC is left out (the wallet view counts it). Never sold on Rysk: `not_used`. This sync
+is the only writer of the `app.rysk.finance` row.
 
 Between hourly syncs the Butler refreshes the row itself, 8 s after a chat command or a duty's
 note that runs this skill. What it cannot see happens after the command returned, and only that is
@@ -136,7 +143,7 @@ plan, removed when it stops.
 ## Testing
 
 ```sh
-python3 -B -m unittest discover -s tests
+python3 -B -m unittest discover -s tests          # every test runs on a clock set to the fixtures' date
 BEVO_PY=<the Butler runtime's bevo.py> python3 -B -m unittest test_rail -v   # from tests/
 python3 scripts/validate.py --standalone <this dir>    # from a butler-skills export
 python3 scripts/rysk.py markets
