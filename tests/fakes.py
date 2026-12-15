@@ -222,6 +222,13 @@ class World:
                     "error": "signing as the smart account is not enabled"}),
         "fields": (1, {"status": "refused", "ok": False, "code": "VALIDATION_ERROR", "httpStatus": 400,
                        "error": "Confirmation has 17 fields, at most 12"}),
+        "unknown_hands_free": (1, {"status": "refused", "ok": False, "code": "VALIDATION_ERROR",
+                                   "error": "unknown option: --hands-free-only"}),
+        "account_off": (1, {"status": "refused", "ok": False, "code": "ACCOUNT_SIGNING_OFF", "httpStatus": 403,
+                            "error": "signing as the smart account is not enabled"}),
+        "would_ask": (1, {"status": "conflict", "ok": False, "code": "SIGN_WOULD_ASK", "httpStatus": 409,
+                          "error": "this would ask the owner first (signatureAsks); nothing was filed"}),
+        # A server that does not know --hands-free-only files the card anyway.
         "card": (0, {"status": "manual_signing_required", "ok": True, "asked": True, "approvalId": 11}),
         "down": (1, {"status": "refused", "ok": False, "code": "HTTP_503", "httpStatus": 503, "error": "HTTP 503"}),
     }

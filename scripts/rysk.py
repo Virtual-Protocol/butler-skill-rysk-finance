@@ -51,6 +51,9 @@ from rail import Refused, Unreadable  # noqa: E402
 UNAVAILABLE = ("selling on Rysk isn't available on this Butler yet: Rysk takes the sale from your HyperEVM "
                "account, and this Butler cannot sign Rysk's confirmation as that account (%s). Quotes, the "
                "account, deposits and withdrawals work")
+FROM_CHAT = ("selling on Rysk from chat isn't available on this Butler yet: it would ask on a card before "
+             "signing Rysk's confirmation as your HyperEVM account (%s), and a Rysk quote dies within a "
+             "minute. A duty can sell from its own wallet")
 QUOTE_ATTEMPTS = 3
 #: A quote with less left than this is asked for again rather than raced.
 MIN_QUOTE_SECONDS_LEFT = 10
@@ -186,6 +189,9 @@ def check_signing(key, wallet, taker):
     if result == "signed":
         rail.note_signing(wallet, True)
         return
+    if result == "would_ask":
+        rail.note_signing(wallet, False, FROM_CHAT % why)
+        raise SellingUnavailable((FROM_CHAT % why) + "; nothing was filed")
     rail.note_signing(wallet, False, UNAVAILABLE % why)
     if result == "card":
         raise SellingUnavailable((ASKS_FIRST % why) + "; if a card titled \"Rysk asks: %s\" appeared, reject "
@@ -263,6 +269,9 @@ def sign_confirmation(typed, key, wallet):
     result, why = rail.sign_as_account(typed, key, "Rysk: confirm the put sale you approved")
     if result == "signed":
         return why
+    if result == "would_ask":
+        rail.note_signing(wallet, False, FROM_CHAT % why)
+        raise SellingUnavailable((FROM_CHAT % why) + ". Nothing was filed and nothing was sold")
     if result == "card":
         raise NotFilled("your Butler did not sign Rysk's confirmation at once (%s); reject that card: the quote "
                         "has died. Nothing was sold" % why)

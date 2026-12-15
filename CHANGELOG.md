@@ -15,10 +15,12 @@ what Butler's server did for Rysk now done by the skill.
   by the account's own `isValidSignature` before it reaches Rysk.
 - **Selling is always tried, and stops cleanly where the Butler cannot sign as the account.**
   Before any card, `open` has the Butler sign a check as the HyperEVM account
-  (`bevo-wallet sign-typed-data --auto-execute --as-account`, typed data that approves nothing). An
-  older Butler, the feature switched off, a refused request or a card instead of a signature
-  answers "selling on Rysk isn't available on this Butler yet" with nothing filed; a refused
-  `Confirmation` sells nothing. The skill never builds an envelope. `account` reports what the last
+  (`bevo-wallet sign-typed-data --auto-execute --as-account --hands-free-only`, typed data that
+  approves nothing). Where the Butler would ask first (a chat) it files nothing and the sale answers
+  "selling on Rysk from chat isn't available on this Butler yet ... A duty can sell from its own
+  wallet". An older Butler, the feature switched off, a refused request or a card instead of a
+  signature answers "selling on Rysk isn't available on this Butler yet" with nothing filed; a
+  refused `Confirmation` sells nothing, and the `Confirmation` is asked hands-free-only too. The skill never builds an envelope. `account` reports what the last
   check found (`selling.available`).
 - **Card words in en, ko and zh**: the summary, every reading row and the purpose. The summary names
   the put only (the least premium is its own row), so every row fits the card's 80 characters with

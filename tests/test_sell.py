@@ -49,7 +49,8 @@ class Base(unittest.TestCase):
 class Gate(Base):
     def test_a_butler_that_cannot_sign_as_the_account_is_refused_before_any_card(self):
         for mode, said in (("unknown_flag", "unknown option: --as-account"), ("off", "SIGN_TYPE_REFUSED"),
-                           ("fields", "17 fields")):
+                           ("unknown_hands_free", "unknown option: --hands-free-only"),
+                           ("account_off", "ACCOUNT_SIGNING_OFF"), ("fields", "17 fields")):
             with self.subTest(mode):
                 self.w.as_account = {"*": mode}
                 self.w.cards = []
@@ -76,6 +77,24 @@ class Gate(Base):
         self.assertTrue(check["message"]["key"].startswith(KEY + ":signcheck:"))
         argv = next(c for c in self.commands("bevo-wallet", "sign-typed-data") if rail.ACCOUNT_SIGN_FLAG in c)
         self.assertIn("--auto-execute", argv)
+        self.assertIn(rail.HANDS_FREE_FLAG, argv)
+
+    def test_a_check_that_would_ask_from_chat_files_nothing(self):
+        self.w.as_account = {"*": "would_ask"}
+        code, out, _ = sell()
+        self.assertEqual(code, 2)
+        message = out["error"]["message"]
+        self.assertIn("selling on Rysk from chat isn't available on this Butler yet", message)
+        self.assertIn("signatureAsks", message)
+        self.assertIn("A duty can sell from its own wallet", message)
+        self.assertIn("nothing was filed", message)
+        self.assertNotIn("reject", message)
+        self.assertEqual(self.w.cards, [])
+        self.assertEqual(self.commands("bevo-wallet", "send-transaction"), [])
+        self.assertEqual(self.w.requests, [])
+        code, out, _ = run("account")
+        self.assertIs(out["selling"]["available"], False)
+        self.assertIn("from chat", out["selling"]["why"])
 
     def test_a_check_filed_as_a_card_stops_the_sale(self):
         self.w.as_account = {"*": "card"}
@@ -299,6 +318,19 @@ class CarriesItOut(Base):
         self.assertEqual(len(self.confirmations_signed()), 1, "refused once, never asked again")
         code, out, _ = sell()
         self.assertIn("never filed again", out["error"]["message"])
+
+    def test_a_confirmation_that_would_ask_sells_nothing_and_files_nothing(self):
+        self.w.as_account = {"SigningCheck": "signed", "Confirmation": "would_ask"}
+        self.approved()
+        code, out, _ = sell()
+        self.assertEqual(code, 2)
+        self.assertIn("from chat isn't available", out["error"]["message"])
+        self.assertIn("Nothing was filed and nothing was sold", out["error"]["message"])
+        self.assertEqual(self.w.confirms, [])
+        self.assertEqual(len(self.confirmations_signed()), 1)
+        confirm = [c for c in self.commands("bevo-wallet", "sign-typed-data")
+                   if json.loads(c[c.index("--data") + 1])["primaryType"] == "Confirmation"]
+        self.assertTrue(all(rail.HANDS_FREE_FLAG in c for c in confirm))
 
     def test_a_confirmation_filed_as_a_card_sells_nothing(self):
         self.w.as_account = {"SigningCheck": "signed", "Confirmation": "card"}

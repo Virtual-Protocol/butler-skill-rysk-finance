@@ -151,6 +151,7 @@ nothing was filed. A new attempt the owner asks for is a new quote, a new yes an
 
 | Outcome | What to do |
 | --- | --- |
+| `from chat isn't available` | Say it as written, once; nothing was filed. A duty on its own wallet can sell (`references/duty.md`). |
 | `isn't available on this Butler yet` | Say it as written, once; nothing was filed or sold. Quotes, the account and moves still work. |
 | `would ask on a card before signing` | Their Butler asks before every signature, and a Rysk quote dies first: say so; nothing was filed. |
 | `waivable: true` | A safeguard: offer it with its `text` and ask if they still want it. Their yes re-quotes with `--waive exercise`. |
