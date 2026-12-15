@@ -151,7 +151,7 @@ nothing was filed. A new attempt the owner asks for is a new quote, a new yes an
 
 | Outcome | What to do |
 | --- | --- |
-| `not switched on yet` | Selling waits on Butler; say so. Quotes, the account and moves still work. |
+| `isn't available on this Butler yet` | Say it as written, once; nothing was filed or sold. Quotes, the account and moves still work. |
 | `would ask on a card before signing` | Their Butler asks before every signature, and a Rysk quote dies first: say so; nothing was filed. |
 | `waivable: true` | A safeguard: offer it with its `text` and ask if they still want it. Their yes re-quotes with `--waive exercise`. |
 | `collateral too small` | Under Rysk's minimum: give the reason's figures and stop unless they name another strike, expiry or amount. |

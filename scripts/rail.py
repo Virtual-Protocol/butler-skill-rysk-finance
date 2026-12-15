@@ -118,14 +118,23 @@ def run_json(argv, what):
         raise Unreadable("could not run %s: %s" % (what, exc))
     if done.returncode != 0:
         raise Unreadable("%s failed: %s" % (what, (done.stderr or done.stdout).strip()[:300]))
-    # `bevo-read request` prints a status line ("approval 7: approved and done") before its JSON.
-    # and `bevo-read assets` a note after it: the first JSON object is the answer.
-    text = done.stdout
-    start = text.find("{")
-    try:
-        return json.JSONDecoder().raw_decode(text[max(start, 0):])[0]
-    except ValueError:
+    body = first_json(done.stdout)
+    if body is None:
         raise Unreadable("%s did not answer JSON" % what)
+    return body
+
+
+def first_json(text):
+    """The first JSON object in a command's output, or None. `bevo-read request` prints a status line
+    ("approval 7: approved and done") before its JSON, and `bevo-read assets` a note after it."""
+    start = (text or "").find("{")
+    if start < 0:
+        return None
+    try:
+        body = json.JSONDecoder().raw_decode(text[start:])[0]
+    except ValueError:
+        return None
+    return body if isinstance(body, dict) else None
 
 
 def http_json(url, body=None, headers=None, not_found=None):
@@ -562,6 +571,81 @@ def file_signature(argv, what):
     return run_json(argv + (["--auto-execute"] if AUTO_EXECUTE else []) + ["--json"], what)
 
 
+#: Asks the Butler to sign as the wallet's own HyperEVM smart account (ERC-1271), not as the wallet.
+ACCOUNT_SIGN_FLAG = "--as-account"
+
+
+def sign_as_account(typed, key, purpose):
+    """Rysk's taker is the smart account, so its signature is the account's (ERC-1271): the Butler signs
+    `typed` as that account, hands-free; the skill sends the typed data as it is, never an envelope.
+    ("signed", signature); ("card", why) when it filed a card instead of signing at once; ("refused",
+    why) when it will not sign as the account at all (a Butler without the feature, or one that
+    refuses the request). Raises Unreadable for a failure that may pass (the server unreachable)."""
+    argv = (["bevo-wallet", "sign-typed-data", "--data", json.dumps(typed), "--chain-id", str(HYPEREVM),
+             "--purpose", purpose[:140], "--idempotency-key", key, "--auto-execute", ACCOUNT_SIGN_FLAG]
+            + wallet_flag() + ["--json"])
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Unreadable("could not run bevo-wallet sign-typed-data: %s" % exc)
+    body = first_json(done.stdout) or first_json(done.stderr)
+    text = (done.stderr or done.stdout or "").strip()
+    if body is None:
+        if done.returncode != 0 and ACCOUNT_SIGN_FLAG in text:
+            return "refused", text[:200]
+        raise Unreadable("bevo-wallet sign-typed-data failed: %s" % (text[:300] or "no answer"))
+    status = body.get("status")
+    if done.returncode == 0 and body.get("signature") and status in ("signed", "executed"):
+        return "signed", body["signature"]
+    if status in ("manual_signing_required", "pending_approval", "manual") or body.get("asked"):
+        return "card", "it filed a card instead of signing at once"
+    http = body.get("httpStatus")
+    if status in ("unknown_outcome", "conflict") or (isinstance(http, int) and (http >= 500 or http == 429)):
+        raise Unreadable("bevo-wallet sign-typed-data: %s" % (body.get("error") or status))
+    return "refused", ("%s: %s" % (body.get("code") or status or "refused", body.get("error") or "")).strip(": ")[:200]
+
+
+#: What the last try to sign as a wallet's smart account found, kept this long for `account`.
+SIGNING_KEEP_SEC = 24 * 3600
+
+
+def _signing_path():
+    return os.path.join(STATE_DIR, "signing.json")
+
+
+def note_signing(wallet, ok, why=None):
+    """Keep whether `wallet`'s smart account could be signed for, so `account` can say so before a
+    sale is tried. Best effort; entries older than SIGNING_KEEP_SEC are dropped."""
+    now = time.time()
+    try:
+        kept = signing_notes()
+        kept[wallet.lower()] = {"ok": bool(ok), "why": why, "at": now}
+        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+        tmp = "%s.%d.tmp" % (_signing_path(), os.getpid())
+        with open(tmp, "w") as fh:
+            json.dump(kept, fh)
+        os.replace(tmp, _signing_path())
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def signing_notes():
+    try:
+        with open(_signing_path()) as fh:
+            kept = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(kept, dict):
+        return {}
+    now = time.time()
+    return {w: e for w, e in kept.items()
+            if isinstance(e, dict) and isinstance(e.get("at"), (int, float)) and now - e["at"] < SIGNING_KEEP_SEC}
+
+
+def signing_note(wallet):
+    return signing_notes().get(wallet.lower())
+
+
 def signer_view():
     """`bevo-wallet signer`'s prediction for typed data from the wallet in play: who signs, and whether
     it would sign at once ("auto") or file a card."""
@@ -693,6 +777,26 @@ def approval_typed(rows, key, details_hash, deadline):
                                        {"name": "verifyingContract", "type": "address"}],
                       APPROVAL_TYPE: [{"name": n, "type": t} for n, t in approval_fields(rows)]},
             "primaryType": APPROVAL_TYPE, "message": message}
+
+
+#: The check a sale asks the Butler to sign as the smart account before filing any card.
+CHECK_TYPE = "SigningCheck"
+CHECK_TTL_SEC = 10 * 60
+
+
+def signing_check_typed(summary, account, key, now=None):
+    """Typed data that approves nothing: chain HyperEVM, this skill's placeholder contract, the
+    account and a key, so the Butler's answer shows whether it signs as the account at once."""
+    deadline = int(time.time() if now is None else now) + CHECK_TTL_SEC
+    return {"domain": {"name": APPROVAL_DOMAIN["name"], "version": APPROVAL_DOMAIN["version"], "chainId": HYPEREVM,
+                       "verifyingContract": APPROVAL_ADDRESS},
+            "types": {"EIP712Domain": [{"name": "name", "type": "string"}, {"name": "version", "type": "string"},
+                                       {"name": "chainId", "type": "uint256"},
+                                       {"name": "verifyingContract", "type": "address"}],
+                      CHECK_TYPE: [{"name": "summary", "type": "string"}, {"name": "account", "type": "address"},
+                                   {"name": "key", "type": "string"}, {"name": "deadline", "type": "uint64"}]},
+            "primaryType": CHECK_TYPE,
+            "message": {"summary": summary, "account": account, "key": key, "deadline": str(deadline)}}
 
 
 def approval_digest(typed):

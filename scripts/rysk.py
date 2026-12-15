@@ -47,14 +47,10 @@ import rail  # noqa: E402
 from client import E8, E18, OutcomeUnknown, RyskError  # noqa: E402
 from rail import Refused, Unreadable  # noqa: E402
 
-#: Selling waits on a Butler server that signs Rysk's Confirmation as the wallet's HyperEVM smart
-#: account (README "Open before release"). Off until then: every sale is refused before a card is filed.
-ACCOUNT_SIGNING = os.environ.get("RYSK_FINANCE_ACCOUNT_SIGNING") == "1"
-#: The flag such a server would take; never sent while ACCOUNT_SIGNING is off.
-ACCOUNT_SIGN_FLAG = "--as-account"
-SIGNING_OFF = ("selling on Rysk is not switched on yet: Rysk takes the sale from your HyperEVM account, and "
-               "Butler cannot yet sign Rysk's confirmation as that account within the minute a quote lives. "
-               "Quotes, the account, deposits and withdrawals work; nothing was filed")
+#: Said when this Butler will not sign as the HyperEVM account (an older Butler, or the feature off).
+UNAVAILABLE = ("selling on Rysk isn't available on this Butler yet: Rysk takes the sale from your HyperEVM "
+               "account, and this Butler cannot sign Rysk's confirmation as that account (%s). Quotes, the "
+               "account, deposits and withdrawals work")
 QUOTE_ATTEMPTS = 3
 #: A quote with less left than this is asked for again rather than raced.
 MIN_QUOTE_SECONDS_LEFT = 10
@@ -66,9 +62,12 @@ USDC_UNIT = decimal.Decimal("0.000001")
 
 #: The card's own words, by language: the signed summary (its title).
 SUMMARY = {
-    "en": {"sell": "Sell {size} {asset} of the {strike} put expiring {day} for at least {min} after fees"},
-    "ko": {"sell": "풋 매도: {asset} {size}, 행사가 {strike}, 만기 {day}, 수수료 후 최소 {min} 수령"},
-    "zh": {"sell": "卖出 {size} {asset} 看跌期权，行权价 {strike}，{day} 到期，扣费后至少收取 {min}"},
+    "en": {"sell": "Sell {size} {asset} of the {strike} put expiring {day} for at least {min} after fees",
+           "check": "Check that Rysk sales can be signed; no money moves"},
+    "ko": {"sell": "풋 매도: {asset} {size}, 행사가 {strike}, 만기 {day}, 수수료 후 최소 {min} 수령",
+           "check": "Rysk 매도 서명 가능 여부 확인, 자금 이동 없음"},
+    "zh": {"sell": "卖出 {size} {asset} 看跌期权，行权价 {strike}，{day} 到期，扣费后至少收取 {min}",
+           "check": "检查能否签署 Rysk 卖出，不涉及资金"},
 }
 #: Every reading row (label and value) and the purpose line, by language.
 READING = {
@@ -79,7 +78,8 @@ READING = {
            "expires": "Expires", "expires_v": "{when}",
            "account": "From", "account_v": "your HyperEVM account {account}",
            "assigned": "If assigned", "assigned_v": "you receive {size} {asset} at {strike} each",
-           "purpose": "Approve this put sale on Rysk, quoted again when you approve"},
+           "purpose": "Approve this put sale on Rysk, quoted again when you approve",
+           "check_purpose": "Rysk: check that a sale can be signed; no money moves"},
     "ko": {"option": "옵션", "option_v": "{asset} {strike} 풋, 배정 시 {asset} 실물 인도",
            "size": "수량", "size_v": "{size} {asset}",
            "collateral": "담보", "collateral_v": "{collateral} USDC, 만기까지 묶임",
@@ -87,7 +87,8 @@ READING = {
            "expires": "만기", "expires_v": "{when}",
            "account": "출금 계정", "account_v": "내 HyperEVM 계정 {account}",
            "assigned": "배정 시", "assigned_v": "{asset} {size} 수령, 개당 {strike}",
-           "purpose": "Rysk 풋 매도 승인, 승인 시 다시 호가 확인"},
+           "purpose": "Rysk 풋 매도 승인, 승인 시 다시 호가 확인",
+           "check_purpose": "Rysk: 매도 서명 가능 여부 확인"},
     "zh": {"option": "期权", "option_v": "{asset} {strike} 看跌期权，被行权时以 {asset} 实物交割",
            "size": "数量", "size_v": "{size} {asset}",
            "collateral": "抵押", "collateral_v": "{collateral} USDC，锁定至到期",
@@ -95,7 +96,8 @@ READING = {
            "expires": "到期", "expires_v": "{when}",
            "account": "账户", "account_v": "您的 HyperEVM 账户 {account}",
            "assigned": "被行权时", "assigned_v": "以每个 {strike} 收到 {size} {asset}",
-           "purpose": "批准在 Rysk 卖出此看跌期权，批准时重新报价"},
+           "purpose": "批准在 Rysk 卖出此看跌期权，批准时重新报价",
+           "check_purpose": "Rysk：检查能否签署卖出"},
 }
 #: The signed rows' labels (their field names), in order; their values are the owner's language.
 ROWS = (("Option", "option_v"), ("Size", "size_v"), ("Collateral", "collateral_v"), ("Least premium", "floor_v"),
@@ -104,6 +106,10 @@ ROWS = (("Option", "option_v"), ("Size", "size_v"), ("Collateral", "collateral_v
 
 class NotFilled(Refused):
     """Nothing was sold."""
+
+
+class SellingUnavailable(Refused):
+    """This Butler cannot sign as the HyperEVM account: nothing was filed, or nothing was sold."""
 
 
 class Anomaly(RuntimeError):
@@ -158,14 +164,32 @@ def sale_intent(args):
             "waive": sorted(args.waive or ())}
 
 
-def check_signer():
-    """Refused unless the wallet in play signs typed data at once: a quote dies before a card is approved."""
-    view = rail.signer_view()
-    if view.get("approval") != "auto":
-        raise Refused("your Butler would ask on a card before signing Rysk's confirmation (%s), and a Rysk quote "
-                      "dies within a minute, so the sale could never go through; nothing was filed"
-                      % (view.get("reasonCode") or "it asks first"))
-    return view
+ASKS_FIRST = ("your Butler would ask on a card before signing Rysk's confirmation (%s), and a Rysk quote dies "
+              "within a minute, so the sale could never go through")
+
+
+def check_signing(key, wallet, taker):
+    """Before any card: the Butler signs a check as the HyperEVM account, hands-free, or the sale stops
+    here with nothing filed. The check is typed data under this skill's own placeholder contract, so it
+    approves nothing anywhere."""
+    try:
+        view = rail.signer_view()
+    except Unreadable:
+        view = {}
+    # The owner's own setting: every signature waits for a card, which no Rysk quote outlives.
+    if view.get("reasonCode") == "butlerSendsAsk":
+        raise Refused((ASKS_FIRST % "butlerSendsAsk") + "; nothing was filed")
+    typed = rail.signing_check_typed(say(SUMMARY, rail.locale(), "check"), taker,
+                                     "%s:signcheck:%s" % (key, os.urandom(4).hex()))
+    result, why = rail.sign_as_account(typed, typed["message"]["key"], say(READING, rail.locale(), "check_purpose"))
+    if result == "signed":
+        rail.note_signing(wallet, True)
+        return
+    rail.note_signing(wallet, False, UNAVAILABLE % why)
+    if result == "card":
+        raise SellingUnavailable((ASKS_FIRST % why) + "; if a card titled \"Rysk asks: %s\" appeared, reject "
+                                 "it. Nothing was filed for the sale" % typed["message"]["summary"])
+    raise SellingUnavailable((UNAVAILABLE % why) + "; nothing was filed")
 
 
 def file_allowance(key, taker, amount):
@@ -180,9 +204,6 @@ def file_allowance(key, taker, amount):
 
 def plan_sale(args, intent, wallet, taker):
     """Run 1: everything checked, then the allowance card when one is needed, then the approval card."""
-    if not ACCOUNT_SIGNING:
-        raise Refused(SIGNING_OFF)
-    check_signer()
     inv, assets = quote.market()
     parts, combo, product = quote.find(inv, assets, intent["instrument"])
     if abs(combo.get("delta") or 0) > quote.MAX_PUT_DELTA and "exercise" not in intent["waive"]:
@@ -203,6 +224,7 @@ def plan_sale(args, intent, wallet, taker):
                       "(never under $%d); nothing was filed" % (
                           rail.micro(balance), rail.micro(collateral),
                           max(rail.MIN_MOVE_USD, math.ceil((collateral - balance) / 1e4) / 100), rail.MIN_MOVE_USD))
+    check_signing(args.idempotency_key, wallet, taker)
     payload = {"intent": intent, "wallet": wallet, "taker": taker, "expiry_ts": combo["expiration_timestamp"],
                "strike_e8": str(strike_e8), "quantity": str(quantity), "collateral": str(collateral),
                "product": {k: product[k] for k in ("asset", "strikeAsset", "collateralAsset")},
@@ -235,16 +257,16 @@ def mismatch(q, p):
     return None
 
 
-def sign_confirmation(typed, key):
+def sign_confirmation(typed, key, wallet):
     """The wallet's signature of Rysk's Confirmation as its HyperEVM account, hands-free."""
-    answer = rail.run_json(["bevo-wallet", "sign-typed-data", "--data", json.dumps(typed), "--chain-id",
-                            str(rail.HYPEREVM), "--purpose", "Rysk: confirm the put sale you approved",
-                            "--idempotency-key", key, "--auto-execute", ACCOUNT_SIGN_FLAG] + rail.wallet_flag()
-                           + ["--json"], "bevo-wallet sign-typed-data")
-    if answer.get("status") != "signed" or not answer.get("signature"):
-        raise NotFilled("your Butler did not sign Rysk's confirmation at once (%s); if it filed a card, reject it: "
-                        "the quote has died. Nothing was sold" % (answer.get("status") or "no signature"))
-    return answer["signature"]
+    result, why = rail.sign_as_account(typed, key, "Rysk: confirm the put sale you approved")
+    if result == "signed":
+        return why
+    if result == "card":
+        raise NotFilled("your Butler did not sign Rysk's confirmation at once (%s); reject that card: the quote "
+                        "has died. Nothing was sold" % why)
+    rail.note_signing(wallet, False, UNAVAILABLE % why)
+    raise SellingUnavailable((UNAVAILABLE % why) + ". Nothing was sold")
 
 
 def reconcile(p, since):
@@ -330,7 +352,7 @@ def execute_sale(key, state):
             continue
         typed = client.confirmation_typed(c)
         digest = rail.typed_digest(typed)
-        signature = sign_confirmation(typed, "%s:confirm:%d" % (key, c["nonce"]))
+        signature = sign_confirmation(typed, "%s:confirm:%d" % (key, c["nonce"]), p["wallet"])
         if not rail.accepts_signature(p["taker"], digest, signature):
             raise NotFilled("your HyperEVM account did not accept the signature, so nothing was sent to Rysk. %s"
                             % none)
@@ -489,8 +511,11 @@ def account_cmd(args):
     wallet = rail.wallet_of_owner()
     view = account.read_account(wallet)
     rail.note_expiries(wallet, view)
+    note = rail.signing_note(wallet)
+    # Known only once a sale has asked the Butler to sign: None until then, and a sale always asks again.
+    available = None if note is None else note["ok"]
     return {"venue": "rysk", "name": "Rysk", "site": "https://app.rysk.finance", "wallet": wallet,
-            "selling": {"available": ACCOUNT_SIGNING, "why": None if ACCOUNT_SIGNING else SIGNING_OFF},
+            "selling": {"available": available, "why": None if available is not False else note.get("why")},
             "account": view, "lines": account.lines(view)}
 
 

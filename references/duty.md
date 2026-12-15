@@ -75,5 +75,6 @@ for tick in bevo.ticks():
 - **Nothing is needed for the way out.** Rysk has no early close and no withdrawal of its own:
   at expiry it pays back into the wallet's HyperEVM account. Deleting the duty
   (`scripts/venue.py`) lists each unsettled put as kept until expiry and moves nothing.
-- Selling needs this Butler to sign Rysk's confirmation as the HyperEVM account
-  (`account` → `selling.available`). While it is false, `open` refuses before filing anything.
+- Selling needs this Butler to sign Rysk's confirmation as the HyperEVM account. `open` checks
+  that first; when it cannot, `open` refuses (`isn't available on this Butler yet`) before
+  filing anything, and the duty should stop selling and tell the owner.

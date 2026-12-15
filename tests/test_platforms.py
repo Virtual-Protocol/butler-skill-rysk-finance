@@ -24,7 +24,6 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.w = World()
         self.stack = self.w.install()
-        self.stack.enter_context(mock.patch.object(rysk, "ACCOUNT_SIGNING", True))
         self.stack.enter_context(mock.patch.object(rysk, "RECONCILE_SEC", 0.01))
         self.stack.enter_context(mock.patch.object(rail, "_platforms_here", lambda: True))
         self.spawned = []

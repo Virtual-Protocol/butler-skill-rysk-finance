@@ -33,7 +33,6 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.w = World()
         self.stack = self.w.install()
-        self.stack.enter_context(mock.patch.object(rysk, "ACCOUNT_SIGNING", True))
         self.stack.enter_context(mock.patch.object(rysk, "RECONCILE_SEC", 0.05))
         self.stack.enter_context(mock.patch.object(rysk, "RECONCILE_POLL", 0.01))
 
@@ -43,16 +42,69 @@ class Base(unittest.TestCase):
     def commands(self, *head):
         return [c for c in self.w.commands if c[:len(head)] == list(head)]
 
+    def confirmations_signed(self):
+        return [t for t in self.w.account_signs if t["primaryType"] == "Confirmation"]
+
 
 class Gate(Base):
-    def test_selling_off_refuses_before_any_card_or_read_of_the_wallet(self):
-        with mock.patch.object(rysk, "ACCOUNT_SIGNING", False):
-            code, out, err = sell()
+    def test_a_butler_that_cannot_sign_as_the_account_is_refused_before_any_card(self):
+        for mode, said in (("unknown_flag", "unknown option: --as-account"), ("off", "SIGN_TYPE_REFUSED"),
+                           ("fields", "17 fields")):
+            with self.subTest(mode):
+                self.w.as_account = {"*": mode}
+                self.w.cards = []
+                code, out, err = sell(key="k:" + mode)
+                self.assertEqual(code, 2)
+                self.assertFalse(out["ok"])
+                self.assertEqual(out["error"]["code"], "refused")
+                self.assertIn("isn't available on this Butler yet", out["error"]["message"])
+                self.assertIn(said, out["error"]["message"])
+                self.assertIn("nothing was filed", out["error"]["message"])
+                self.assertEqual(self.w.cards, [])
+                self.assertEqual(self.commands("bevo-wallet", "send-transaction"), [])
+                self.assertEqual(self.w.requests, [], "no quote is asked for")
+                self.assertEqual([t["primaryType"] for t in self.w.account_signs][-1], "SigningCheck")
+
+    def test_the_check_approves_nothing_anywhere(self):
+        self.w.allowance[TAKER.lower()] = 700 * 10 ** 6
+        sell()
+        check = self.w.account_signs[0]
+        self.assertEqual(check["primaryType"], "SigningCheck")
+        self.assertEqual(check["domain"]["verifyingContract"], rail.APPROVAL_ADDRESS)
+        self.assertEqual(check["domain"]["chainId"], 999)
+        self.assertEqual(check["message"]["account"], TAKER)
+        self.assertTrue(check["message"]["key"].startswith(KEY + ":signcheck:"))
+        argv = next(c for c in self.commands("bevo-wallet", "sign-typed-data") if rail.ACCOUNT_SIGN_FLAG in c)
+        self.assertIn("--auto-execute", argv)
+
+    def test_a_check_filed_as_a_card_stops_the_sale(self):
+        self.w.as_account = {"*": "card"}
+        code, out, _ = sell()
         self.assertEqual(code, 2)
-        self.assertFalse(out["ok"])
-        self.assertIn("not switched on", out["error"]["message"])
-        self.assertEqual(self.commands("bevo-wallet"), [])
-        self.assertEqual(self.w.requests, [])
+        self.assertIn("would ask on a card", out["error"]["message"])
+        self.assertIn("reject it", out["error"]["message"])
+        self.assertEqual(self.w.cards, [])
+
+    def test_a_server_that_cannot_be_reached_is_unread_not_refused(self):
+        self.w.as_account = {"*": "down"}
+        code, out, _ = sell()
+        self.assertEqual(code, 1)
+        self.assertEqual(out["error"]["code"], "unreadable")
+        self.assertEqual(self.w.cards, [])
+
+    def test_the_account_says_selling_is_unavailable_once_a_sale_found_it(self):
+        code, out, _ = run("account")
+        self.assertIsNone(out["selling"]["available"])
+        self.w.as_account = {"*": "off"}
+        sell()
+        code, out, _ = run("account")
+        self.assertIs(out["selling"]["available"], False)
+        self.assertIn("isn't available on this Butler yet", out["selling"]["why"])
+        self.w.as_account = {"*": "signed"}
+        self.assertEqual(sell(key="k:again")[0], 0, "a sale always asks again")
+        code, out, _ = run("account")
+        self.assertIs(out["selling"]["available"], True)
+        self.assertIsNone(out["selling"]["why"])
 
     def test_a_wallet_that_would_ask_on_a_card_is_refused_before_filing(self):
         self.w.signer = {"approval": "card", "reasonCode": "butlerSendsAsk"}
@@ -169,7 +221,9 @@ class CarriesItOut(Base):
         self.assertEqual(req["collateralAsset"].lower(), fakes.USDC)
         sign = self.commands("bevo-wallet", "sign-typed-data")[-1]
         self.assertIn("--auto-execute", sign)
-        self.assertIn(rysk.ACCOUNT_SIGN_FLAG, sign)
+        self.assertIn(rail.ACCOUNT_SIGN_FLAG, sign)
+        self.assertEqual(json.loads(sign[sign.index("--data") + 1])["primaryType"], "Confirmation",
+                         "the typed data goes as it is: the Butler wraps it for the account, never the skill")
         self.assertEqual(sign[sign.index("--chain-id") + 1], "999")
         # Once done, the same command answers the same fill and sends nothing again.
         code, again, _ = sell()
@@ -214,7 +268,7 @@ class CarriesItOut(Base):
         self.assertIn("different strike", msg)
         self.assertIn("different size", msg)
         self.assertIn("different asset", msg)
-        self.assertEqual(self.commands("bevo-wallet", "sign-typed-data")[1:], [])
+        self.assertEqual(self.confirmations_signed(), [])
 
     def test_a_quote_about_to_die_is_asked_again(self):
         self.w.quotes = [{"validUntil": int(time.time()) + 3}]
@@ -232,6 +286,26 @@ class CarriesItOut(Base):
         self.assertEqual(code, 2)
         self.assertIn("probably be exercised", out["error"]["message"])
         self.assertEqual(self.w.requests, [])
+
+    def test_a_confirmation_the_butler_will_not_sign_sells_nothing(self):
+        self.w.as_account = {"SigningCheck": "signed", "Confirmation": "fields"}
+        self.approved()
+        code, out, _ = sell()
+        self.assertEqual(code, 2)
+        self.assertIn("isn't available on this Butler yet", out["error"]["message"])
+        self.assertIn("Nothing was sold", out["error"]["message"])
+        self.assertEqual(self.w.confirms, [])
+        self.assertEqual(len(self.confirmations_signed()), 1, "refused once, never asked again")
+        code, out, _ = sell()
+        self.assertIn("never filed again", out["error"]["message"])
+
+    def test_a_confirmation_filed_as_a_card_sells_nothing(self):
+        self.w.as_account = {"SigningCheck": "signed", "Confirmation": "card"}
+        self.approved()
+        code, out, _ = sell()
+        self.assertEqual(code, 2)
+        self.assertIn("reject that card", out["error"]["message"])
+        self.assertEqual(self.w.confirms, [])
 
     def test_a_signature_the_account_refuses_never_reaches_rysk(self):
         self.w.accept_signature = False

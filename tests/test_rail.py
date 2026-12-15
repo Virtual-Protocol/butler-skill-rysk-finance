@@ -91,8 +91,7 @@ class Languages(unittest.TestCase):
         for code in ("en", "ko-KR", "zh"):
             w = World()
             w.locale = code
-            with w.install(), mock.patch.object(rysk, "ACCOUNT_SIGNING", True), \
-                    contextlib.redirect_stdout(io.StringIO()):
+            with w.install(), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(rysk.main(["open", "--instrument", "ETH-11DEC26-1400-P", "--size", "0.5",
                                             "--min-premium", "9", "--max-collateral", "700",
                                             "--idempotency-key", "k:" + code]), 0)

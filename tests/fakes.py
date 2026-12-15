@@ -101,6 +101,9 @@ class World:
         # Butler
         self.locale = "en"
         self.signer = {"signerWallet": OWNER, "walletScope": "main", "approval": "auto", "reasonCode": None}
+        self.cards = []
+        self.as_account = {"*": "signed"}
+        self.account_signs = []
         self.commands = []
         self.ledger = {}
         self.signed_cards = set()
@@ -191,12 +194,12 @@ class World:
         if head == ["bevo-wallet", "sign-typed-data"]:
             typed = json.loads(self.flag(argv, "--data"))
             key = self.flag(argv, "--idempotency-key")
+            if "--as-account" in argv:
+                return self.sign_as_account(typed, key)
             if typed["primaryType"] == "Confirmation":
-                digest = rail.typed_digest(typed)
-                return {"status": "signed", "signature": rail.sign_digest(self.owner_key, digest),
-                        "idempotencyKey": key}
+                raise AssertionError("a Confirmation is signed only as the account")
             self.ledger[key] = {"approvalStatus": "pending", "approvalId": 7}
-            self.cards = getattr(self, "cards", []) + [(key, typed, argv)]
+            self.cards.append((key, typed, argv))
             return {"status": "manual_signing_required", "approvalId": 7, "idempotencyKey": key}
         if head == ["bevo-wallet", "send-transaction"]:
             key = self.flag(argv, "--idempotency-key")
@@ -209,6 +212,28 @@ class World:
             self.ledger[key] = {"approvalStatus": "pending", "approvalId": 9}
             return {"status": "manual_signing_required", "approvalId": 9}
         raise AssertionError("unexpected command %s" % argv)
+
+    #: How the Butler answers a signature as the smart account, per primary type ("*" for any).
+    ACCOUNT_ANSWERS = {
+        "signed": None,
+        "unknown_flag": (1, {"status": "refused", "ok": False, "code": "VALIDATION_ERROR",
+                             "error": "unknown option: --as-account"}),
+        "off": (1, {"status": "refused", "ok": False, "code": "SIGN_TYPE_REFUSED", "httpStatus": 403,
+                    "error": "signing as the smart account is not enabled"}),
+        "fields": (1, {"status": "refused", "ok": False, "code": "VALIDATION_ERROR", "httpStatus": 400,
+                       "error": "Confirmation has 17 fields, at most 12"}),
+        "card": (0, {"status": "manual_signing_required", "ok": True, "asked": True, "approvalId": 11}),
+        "down": (1, {"status": "refused", "ok": False, "code": "HTTP_503", "httpStatus": 503, "error": "HTTP 503"}),
+    }
+
+    def sign_as_account(self, typed, key):
+        self.account_signs.append(typed)
+        mode = self.as_account.get(typed["primaryType"], self.as_account.get("*", "signed"))
+        if mode != "signed":
+            code, body = self.ACCOUNT_ANSWERS[mode]
+            return code, json.dumps({"idempotencyKey": key, **body})
+        digest = rail.typed_digest(typed)
+        return {"status": "signed", "signature": rail.sign_digest(self.owner_key, digest), "idempotencyKey": key}
 
     def sign_card(self, key=None, signer_key=None):
         """The owner approves the last approval card (or `key`'s)."""
