@@ -60,13 +60,14 @@ PLACED_FROM_GRACE_SEC = 4 * 86400
 RECONCILE_SEC, RECONCILE_POLL = 30, 2
 USDC_UNIT = decimal.Decimal("0.000001")
 
-#: The card's own words, by language: the signed summary (its title).
+#: The card's own words, by language: the signed summary (its title). The least premium is a row of
+#: its own: a title with it ran past the card's 80 characters on ordinary sales.
 SUMMARY = {
-    "en": {"sell": "Sell {size} {asset} of the {strike} put expiring {day} for at least {min} after fees",
+    "en": {"sell": "Sell {size} {asset} of the {strike} put expiring {day}",
            "check": "Check that Rysk sales can be signed; no money moves"},
-    "ko": {"sell": "풋 매도: {asset} {size}, 행사가 {strike}, 만기 {day}, 수수료 후 최소 {min} 수령",
+    "ko": {"sell": "풋 매도: {asset} {size}, 행사가 {strike}, 만기 {day}",
            "check": "Rysk 매도 서명 가능 여부 확인, 자금 이동 없음"},
-    "zh": {"sell": "卖出 {size} {asset} 看跌期权，行权价 {strike}，{day} 到期，扣费后至少收取 {min}",
+    "zh": {"sell": "卖出 {size} {asset} 看跌期权，行权价 {strike}，{day} 到期",
            "check": "检查能否签署 Rysk 卖出，不涉及资金"},
 }
 #: Every reading row (label and value) and the purpose line, by language.
@@ -128,7 +129,7 @@ def say(table, lang, name, **values):
 
 def card(lang, intent, combo, collateral_usd, taker):
     """(rows, reading, purpose) for a sale's card, every word from the tables above."""
-    v = {"size": quote.plain(intent["size"]), "asset": intent["underlying"],
+    v = {"size": intent["size_text"], "asset": intent["underlying"],
          "strike": account.dollars(intent["strike"]), "day": quote.day(combo["expiration_timestamp"]),
          "min": account.money(intent["min_premium"]), "collateral": format(collateral_usd, ",.2f"),
          "when": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(combo["expiration_timestamp"])),

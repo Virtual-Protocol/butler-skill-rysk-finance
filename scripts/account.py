@@ -23,7 +23,10 @@ def money(n):
 
 def dollars(n):
     n = float(n)
-    return "$%s" % (format(n, ",.0f") if n.is_integer() else format(n, ",.2f"))
+    if n.is_integer():
+        return "$" + format(n, ",.0f")
+    # A strike under a dollar (PUMP, PURR) keeps its own digits: "$0.0045", never "$0.00".
+    return "$" + (format(n, ",.2f") if abs(n) >= 1 else ("%.8f" % n).rstrip("0"))
 
 
 def day(sec):

@@ -131,7 +131,8 @@ class FilesTheCard(Base):
         self.assertEqual(typed["domain"]["name"], "Rysk")
         m = typed["message"]
         self.assertIn("0.5 ETH", m["summary"])
-        self.assertIn("$9.00", m["summary"])
+        self.assertNotIn("$9.00", m["summary"])
+        self.assertEqual(m["leastPremium"], "$9.00 after Rysk's fee, or nothing is sold")
         self.assertEqual(m["collateral"], "700.00 USDC, locked until expiry")
         self.assertIn(TAKER, m["from"])
         self.assertEqual(len(typed["types"]["VenueAction"]), 11)

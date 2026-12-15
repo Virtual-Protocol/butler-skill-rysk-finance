@@ -113,6 +113,32 @@ class Languages(unittest.TestCase):
             self.assertTrue(all(len(k) <= 40 and 0 < len(v) <= 80 for k, v in reading.items()))
 
 
+    def test_every_row_fits_the_card_with_the_longest_real_values(self):
+        # Rysk lists strikes from under a cent (PUMP) to six figures (BTC); sizes run to 8 decimals.
+        cases = [("BTC", 120000, "0.123456", 12345.67), ("FARTCOIN", 0.000123, "123456.12345678", 1234.56),
+                 ("HYPE", 56.5, "12345.123456", 99999.99)]
+        expiry = 1798185600
+        for lang in ("en", "ko", "zh"):
+            for asset, strike, size, floor in cases:
+                intent = {"size": float(size), "size_text": size, "underlying": asset, "strike": strike,
+                          "min_premium": floor}
+                rows, reading, purpose = rysk.card(lang, intent, {"expiration_timestamp": expiry},
+                                                   1234567.89, fakes.TAKER)
+                rail.approval_typed(rows, "rysk:%s:%s:%s:1" % (asset, strike, size), "0x" + "ab" * 32, expiry)
+                for label, value in reading.items():
+                    self.assertLessEqual(len(label), 40, (lang, label))
+                    self.assertLessEqual(len(value), 80, (lang, value))
+                self.assertLessEqual(len(purpose), 140)
+                summary = rows[0][1]
+                self.assertIn(size.rstrip("0"), summary)
+                self.assertIn(rail.checksummed(fakes.TAKER), " ".join(v for _, v in rows))
+
+    def test_a_strike_under_a_dollar_keeps_its_digits(self):
+        self.assertEqual(rysk.account.dollars(0.0045), "$0.0045")
+        self.assertEqual(rysk.account.dollars(56.5), "$56.50")
+        self.assertEqual(rysk.account.dollars(85000), "$85,000")
+
+
 class Envelope(unittest.TestCase):
     def test_ok_on_every_answer_and_a_refusal_on_stdout(self):
         self.assertEqual(rail.envelope(0, {"status": "depositing"}, None), {"ok": True, "status": "depositing"})
