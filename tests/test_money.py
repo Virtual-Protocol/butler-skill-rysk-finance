@@ -114,7 +114,7 @@ class Money(unittest.TestCase):
 
     def test_the_main_wallet_reads_and_acts_for_the_same_hyperevm_account_the_old_rail_used(self):
         code, out = run("account")
-        # The old rail's taker is the main wallet's HyperEVM account too; bevo-read me names it.
+        # The old options rail sold from the main wallet's HyperEVM account too; bevo-read me names it.
         self.assertEqual(out["account"]["account"], TAKER)
         run("deposit", "--amount", "25", "--idempotency-key", "d")
         self.assertNotIn("--recipient", self.trades()[0])

@@ -3,7 +3,7 @@ signature checks, the owner's approval card and the background run that finishes
 Platforms refresh.
 
 Rysk has no account. The taker is the wallet's own HyperEVM smart account (an Alchemy Modular
-Account v2 the wallet owns, the same address Butler's server derives): Rysk's contract draws the
+Account v2 the wallet owns, the address Butler shows for HyperEVM): Rysk's contract draws the
 collateral from it and pays the premium into it. So a deposit moves the wallet's USDC from Base
 into that account (`acp trade`), a withdrawal moves it back, and nothing in between is fenced off
 for Rysk until a sale locks it.
@@ -372,8 +372,8 @@ def typed_digest(typed):
 
 # --- the wallet and its HyperEVM smart account --------------------------------------------------
 
-#: Alchemy's Modular Account v2 factory and the SemiModular implementation it clones, as
-#: Butler derives every owner's HyperEVM account (`getAddressSemiModular(owner, 0)`).
+#: Alchemy's Modular Account v2 factory and the SemiModular implementation it clones: the account is
+#: the factory's `getAddressSemiModular(owner, 0)`.
 MAV2_FACTORY = "0x00000000000017c61b5bEe81050EC8eFc9c6fecd"
 MAV2_SMA_IMPLEMENTATION = "0x000000000000c5A9089039570Dd36455b5C07383"
 SMA_PROXY_PREFIX = ("6100513d8160233d3973" + MAV2_SMA_IMPLEMENTATION[2:].lower()
@@ -662,7 +662,7 @@ STABLECOINS = {
     137: {"0x3c499c542cef5e3811e1192ce70d8cc03d5c3359", "0xc2132d05d31c914a87c6611c10748aeb04b58e8f"},
     56: {"0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", "0x55d398326f99059ff775485246999027b3197955"},
 }
-#: Like Butler's Cash line: a stablecoin off Base under $2 cannot pay for its own move.
+#: Like Butler's cash line: a stablecoin off Base under $2 cannot pay for its own move.
 OFF_BASE_DUST_USD = 2.0
 
 
@@ -724,14 +724,14 @@ def file_trade(argv):
 
 
 # --- the owner's approval card: their signed yes to one action the skill then carries out ---------
-# Typed data no contract ever executes (Butler's "skill's own off-chain
-# action"): the card is titled "Rysk asks: {summary}" and shows every signed row.
+# Typed data no contract ever executes (Butler's "skill's own off-chain action"): the card is titled
+# "Rysk asks: {summary}" and shows every signed row.
 
 APPROVAL_TYPE = "VenueAction"
 APPROVAL_CHAIN = BASE
 APPROVAL_DOMAIN = {"name": "Rysk", "version": "1", "chainId": APPROVAL_CHAIN}
 #: 16 zero bytes, where no contract can be deployed, then this skill's own tag ("rysk"): how
-#: Butler's server tells a skill's own action from a contract's.
+#: Butler tells a skill's own action from a contract's.
 APPROVAL_ADDRESS = "0x" + "0" * 32 + "7279736b"
 APPROVAL_ROW = re.compile(r"^[A-Z][A-Za-z0-9 ()%.,'/-]{0,39}$")
 #: The card holds at most 12 fields: the summary, these rows, and the three that bind it.
@@ -753,7 +753,7 @@ def approval_fields(rows):
 
 
 def approval_typed(rows, key, details_hash, deadline):
-    """The card's typed data, refused unless Butler's server would file it."""
+    """The card's typed data, refused unless Butler would file it."""
     if not APPROVAL_ROWS[0] <= len(rows) <= APPROVAL_ROWS[1] or rows[0][0] != "Action":
         raise Refused("an approval has %d to %d rows, Action first, not %d"
                       % (APPROVAL_ROWS[0], APPROVAL_ROWS[1], len(rows)))

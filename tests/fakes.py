@@ -264,9 +264,6 @@ class World:
 
 
 def bevo_py():
-    """the Butler runtime's real bevo.py: $BEVO_PY, else a dev checkout beside this repo."""
+    """The Butler runtime's own bevo.py, named by $BEVO_PY, or None."""
     named = os.environ.get("BEVO_PY")
-    if named:
-        return pathlib.Path(named)
-    root = pathlib.Path(os.environ.get("BEVO_RUNTIME") or pathlib.Path.home() / "butler-runtime")
-    return root / "src" / "integrations" / "butler" / "bin" / "py" / "bevo.py"
+    return pathlib.Path(named) if named else None
