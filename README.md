@@ -199,6 +199,10 @@ python3 scripts/portfolio.py --address <wallet>
 2. Merge to `main` and tag `vX.Y.Z`.
 3. In `butler-skills`, point `skills.json` (`rysk-finance`) at the new tag.
 
+## Secret scan
+
+Every commit runs `.githooks/secret-scan.sh` (enable it once with `git config core.hooksPath .githooks`; needs `brew install gitleaks`), and CI runs the same check on every push and PR. It blocks credential files, provider tokens, wallet private keys for any chain and seed phrases. What it checks: `.githooks/secret-scan.sh` and `.gitleaks.toml`.
+
 ## Layout
 
 ```

@@ -1,0 +1,10 @@
+# Public test keys (Hardhat defaults) that these commits' tests held.
+# Never funded; the tests now make their keys at run time.
+671e45f43fb2e3dad02bf13d3a6ccb31669c0dd0:tests/fakes.py:generic-api-key:23
+671e45f43fb2e3dad02bf13d3a6ccb31669c0dd0:tests/fakes.py:generic-api-key:26
+671e45f43fb2e3dad02bf13d3a6ccb31669c0dd0:tests/fakes.py:hex32-private-key:23
+671e45f43fb2e3dad02bf13d3a6ccb31669c0dd0:tests/fakes.py:hex32-private-key:26
+838b3464659fa49918a8001b3be41466314402e6:tests/fakes.py:generic-api-key:23
+838b3464659fa49918a8001b3be41466314402e6:tests/fakes.py:generic-api-key:26
+838b3464659fa49918a8001b3be41466314402e6:tests/fakes.py:hex32-private-key:23
+838b3464659fa49918a8001b3be41466314402e6:tests/fakes.py:hex32-private-key:26
