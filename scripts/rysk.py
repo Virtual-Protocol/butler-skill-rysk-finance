@@ -662,10 +662,35 @@ def sell(args):
 
 # --- moving USDC between Base and the HyperEVM account -------------------------------------------
 
+MOVE_ENDED = ("rejected", "expired", "failed")
+
+
+def filed_before(key, what):
+    """What a move's key already holds, read before anything is filed: the server answers a repeated key
+    with the card it first filed, even after the owner turned it down, so only the ledger tells. None
+    when nothing was filed under it; Refused when its card ended; else that card, nothing new filed."""
+    try:
+        read = rail.read_request(key, "trade")
+    except rail.Unreadable:
+        return None
+    if read.get("state") == "not_found":
+        return None
+    status = read.get("approvalStatus") or read.get("state")
+    if status in MOVE_ENDED or read.get("state") in MOVE_ENDED:
+        raise Refused("the %s card filed under this key ended %s (%s); nothing moved. A new %s is a new key"
+                      % (what, status, read.get("approvalFailureReason") or "no reason", what))
+    return {"venue": "rysk", "filed": False, "already": status, "approvalId": read.get("approvalId"),
+            "card_line": "The %s card filed under this key is already %s; nothing new was filed." % (what, status)}
+
+
 def deposit(args):
     amount = decimal_of(args.amount, "--amount", 2)
     if amount < rail.MIN_MOVE_USD:
         raise Refused("the bridge to HyperEVM moves no less than $%d; nothing was filed" % rail.MIN_MOVE_USD)
+    if not args.dry_run:
+        before = filed_before(args.idempotency_key, "deposit")
+        if before:
+            return before
     wallet = rail.wallet_of_owner()
     taker = rail.smart_account(wallet)
     text = format(amount.normalize(), "f")
@@ -691,6 +716,10 @@ def deposit(args):
 
 
 def withdraw(args):
+    if not args.dry_run:
+        before = filed_before(args.idempotency_key, "withdrawal")
+        if before:
+            return before
     wallet = rail.wallet_of_owner()
     taker = rail.smart_account(wallet)
     held = rail.usdc_balance(taker)

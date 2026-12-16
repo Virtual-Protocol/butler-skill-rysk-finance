@@ -66,3 +66,11 @@ what Butler's server did for Rysk now done by the skill.
   placed from (`placedFrom`, a file per wallet and option under `BEVO_SKILL_DATA_DIR`), and its
   notices carry it. `BEVO_NOTICE_PREVIEW=1` previews them on staging. The old
   `options-lifecycle@13` wording moved here; its "no settlement yet" note is dropped.
+- **The bad case says what a 25% fall really does.** A fall that stays above the strike delivers
+  nothing: the line says so, and where delivery starts. Below the strike it gives what the owner
+  would hold and how far under what they paid, or that the premium covers it; never a negative
+  loss.
+- **A deposit or withdrawal run again with its key reads the ledger first.** Its card turned down,
+  lapsed or failed: exit 2, nothing moved, a new one is a new key. Still waiting or done: `already`,
+  with nothing new filed. The server answers a repeated key with the card it first filed, even after
+  the owner turned it down, so that answer alone said the card was waiting.

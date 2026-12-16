@@ -64,6 +64,20 @@ class Reads(unittest.TestCase):
         self.assertEqual(req["strike"], str(1400 * 10 ** 8))
         self.assertEqual(req["collateralAsset"], fakes.USDC)
 
+    def test_the_bad_case_says_what_a_fall_does_on_each_side_of_the_strike(self):
+        above = quote.bad_case("SOL", 41.96, 40, 10, 5.38)
+        self.assertEqual(above["loss_usd"], -5.38)
+        self.assertIn("still above the $40.00 strike: nothing is delivered", above["line"])
+        self.assertIn("Only below $40.00 do you receive 10 SOL at $40.00 each, $400.00", above["line"])
+        self.assertNotIn("less than you paid", above["line"])
+        covered = quote.bad_case("SOL", 39.8, 40, 10, 5.38)
+        self.assertEqual(covered["loss_usd"], -3.38)
+        self.assertIn("you receive 10 SOL at $40.00 each, worth $398.00, and the premium covers", covered["line"])
+        below = quote.bad_case("ETH", 1050, 1400, 0.5, 9.24)
+        self.assertEqual(below["loss_usd"], 165.76)
+        self.assertIn("about $165.76 less than you paid after the premium", below["line"])
+        self.assertNotIn("$-", above["line"] + covered["line"] + below["line"])
+
     def test_only_usdc_on_hyperevm_is_quoted(self):
         for c in self.w.inv["ETH"]["combinations"].values():
             c["products"] = [p for p in c["products"] if p["collateralAsset"] != fakes.USDC]

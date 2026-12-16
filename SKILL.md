@@ -147,7 +147,9 @@ One key per errand, such as `rysk:eth:11dec26:1400:1`, with `:deposit`, `:open`,
 or to see its outcome. Exit 3, an error, a timeout or an unclear answer: **do not re-run**
 with a new key; read the account. A deposit still landing has not failed: wait. Look up
 `:deposit` and `:withdraw` with `bevo-read request <KEY> --route trade`: `not_found` means
-nothing was filed. A new attempt the owner asks for is a new quote, a new yes and a new key.
+nothing was filed. A move run again with its key answers `already` (its card, nothing new
+filed) or, its card turned down or lapsed, exit 2: nothing moved. A new attempt the owner
+asks for is a new quote, a new yes and a new key.
 
 ## Failure handling
 

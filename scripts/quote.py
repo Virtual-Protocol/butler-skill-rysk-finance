@@ -43,6 +43,25 @@ def plain(n):
     return ("%f" % float(n)).rstrip("0").rstrip(".")
 
 
+def bad_case(underlying, low, strike, size, net):
+    """The sale at a BAD_CASE_FALL fall from spot: what the owner holds then, the premium counted.
+    A fall that stays above the strike delivers nothing, so the line says that and where delivery
+    starts, never a purchase that would not happen."""
+    fall = int(BAD_CASE_FALL * 100)
+    loss = round(max(strike - low, 0.0) * size - net, 2)
+    at, k = format(round(low, 2), ",.2f"), format(strike, ",.2f")
+    if low >= strike:
+        line = ("if %s falls %d%% to $%s it is still above the $%s strike: nothing is delivered and you keep the "
+                "premium. Only below $%s do you receive %s %s at $%s each, $%s whatever they are worth then"
+                % (underlying, fall, at, k, k, plain(size), underlying, k, format(round(strike * size, 2), ",.2f")))
+    else:
+        line = "if %s falls %d%% to $%s you receive %s %s at $%s each, worth $%s, " % (
+            underlying, fall, at, plain(size), underlying, k, format(round(low * size, 2), ",.2f"))
+        line += ("about $%s less than you paid after the premium" % format(loss, ",.2f") if loss > 0 else
+                 "and the premium covers the difference")
+    return {"fall_pct": fall, "price": round(low, 6), "loss_usd": loss, "line": line}
+
+
 def day(sec):
     return time.strftime("%Y-%m-%d", time.gmtime(sec))
 
@@ -271,13 +290,7 @@ def build_quote(underlying, collateral_usd, tenor="monthly", otm_pct=10.0, delta
         "collateral": {"token": "USDC", "chain": "HyperEVM", "chain_id": rail.HYPEREVM,
                        "address": rail.USDC_HYPEREVM, "amount": round(collateral, 2)},
         "apr_pct": round(apr, 2), "breakeven": round(k - unit, 2),
-        "bad_case": {"fall_pct": int(BAD_CASE_FALL * 100), "price": round(low, 6),
-                     "loss_usd": round(max(k - low, 0.0) * filled - net, 2),
-                     "line": "if %s falls %d%% to $%s you receive %s %s at $%s each, worth $%s, about $%s less "
-                             "than you paid after the premium" % (
-                                 underlying, int(BAD_CASE_FALL * 100), format(round(low, 2), ",.2f"), plain(filled),
-                                 underlying, format(k, ",.2f"), format(round(low * filled, 2), ",.2f"),
-                                 format(round(max(k - low, 0.0) * filled - net, 2), ",.2f"))} if index else None,
+        "bad_case": bad_case(underlying, low, k, filled, net) if index else None,
         "valid_for_seconds": left, "tradeable": False, "reasons": [], "notes": [], "safeguards": [],
         "waivable": False})
     if fee is None:
