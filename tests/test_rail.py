@@ -19,12 +19,13 @@ import rail  # noqa: E402
 import rysk  # noqa: E402
 
 # viem's hashTypedData for a Rysk Confirmation and a typed struct of strings, bytes32 and uint64, and
-# privateKeyToAccount(0x59c6...690d).signTypedData of the latter.
+# signTypedData of the latter by CARD_SIGNER (Hardhat's second public test account).
 CONFIRMATION_DIGEST = "0xc5d9b91cdd84f71601c32d3ccdf9d4ece60c5a1df3911f30eb408a9d5a2a6e59"
 #: Hardhat's first two public test accounts, and the HyperEVM account the MAv2 factory itself answers
 #: for each (getAddressSemiModular(owner, 0), eth_call on HyperEVM, 2026-12-15).
 TEST_ACCOUNTS = {"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266": "0x65b5DE0251f553B2208762a4724303E750294D96",
                  "0x70997970C51812dc3A010C7d01b50e0d17dc79C8": "0xC1cd9df7902A204A3a51A62cA41672c0fEB282bd"}
+CARD_SIGNER = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
 CARD_DIGEST = "0x42af2ff9c1f45b113cae3b4b4c8ae9392df290ba4561c4bf0d6a4917735b8fe3"
 CARD_SIGNATURE = ("0xb5b5e183d797f5fac525caab44eb95976918694e1a6295ba53e1e5dcb9258f0c15467712cf8b4d364baef9bffbb3"
                   "0969d77d9903c97e48aa6539dfbb793e195d1c")
@@ -53,15 +54,13 @@ class Vectors(unittest.TestCase):
                              "detailsHash": "0x" + "ab" * 32, "deadline": "1796634000"}}
         digest = rail.typed_digest(typed)
         self.assertEqual("0x" + digest.hex(), CARD_DIGEST)
-        self.assertEqual(rail.sign_digest(fakes.OWNER_KEY, digest), CARD_SIGNATURE)
-        self.assertEqual(rail.recover_address(digest, CARD_SIGNATURE), fakes.OWNER)
+        self.assertEqual(rail.recover_address(digest, CARD_SIGNATURE), CARD_SIGNER)
+        self.assertEqual(rail.recover_address(digest, rail.sign_digest(fakes.OWNER_KEY, digest)), fakes.OWNER)
 
     def test_the_smart_account_is_the_factorys(self):
         for owner, account in TEST_ACCOUNTS.items():
             self.assertEqual(rail.smart_account(owner), account)
             self.assertEqual(rail.smart_account(owner.lower()), account)
-        self.assertEqual(fakes.OWNER, "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
-        self.assertEqual(fakes.TAKER, TEST_ACCOUNTS[fakes.OWNER])
 
     def test_the_smart_account_is_create2_of_the_factory(self):
         # The same address worked out step by step: CREATE2(factory, salt, keccak(proxy code ++ owner)).

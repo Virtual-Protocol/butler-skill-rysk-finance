@@ -8,6 +8,10 @@ what Butler's server did for Rysk now done by the skill.
 - **One entry point.** `scripts/rysk.py <command>`: reads (`markets`, `chain`, `screen`,
   `minimum`, `quote`, `ticker`, `settlement`), `account`, `open`, `deposit`, `withdraw`,
   `ready`. No `acp options`, no `/options/*` route.
+- **Which wallet signs is said with `--wallet <id>`**, the one flag Butler names a wallet with: a
+  duty's own wallet by the id `bevo-wallet list` gives its address (`bevo-wallet signer` is asked to
+  expect it); a chat names none, and Butler signs with the main wallet. In a duty's run a sale that
+  names no wallet signs nothing.
 - **The taker is the wallet's HyperEVM smart account**, worked out locally (the MAv2 factory's
   CREATE2 address); puts sold earlier through options-trading show with no step on the owner's part.
 - **A sale from chat is one card: Rysk's own `Confirmation`**, signed as the HyperEVM account
@@ -42,6 +46,9 @@ what Butler's server did for Rysk now done by the skill.
 - `--wallet` acts for another Butler wallet only inside that wallet's own duty; a chat reads it.
 - **`scripts/portfolio.py`** answers the platforms sync keylessly; **`scripts/venue.py`** lists
   unsettled puts at teardown and moves nothing.
+- **Each sale on the Platforms row carries its APR** (`APR`, e.g. `20.87%`): Rysk's own `apr` on the
+  position, else the premium over the collateral a year from the sale to expiry, as Rysk works it
+  out. Simple, not compounded, and fixed at the sale; it leaves out what assignment would cost.
 - **The Platforms row is refreshed for what the Butler cannot see.** The Butler syncs 8 s after a
   chat command or a duty note that runs this skill; the skill adds the background run that carries
   out an approved sale (15 s after, once Rysk lists it) and a balance watcher per wallet for a
@@ -59,3 +66,11 @@ what Butler's server did for Rysk now done by the skill.
   placed from (`placedFrom`, a file per wallet and option under `BEVO_SKILL_DATA_DIR`), and its
   notices carry it. `BEVO_NOTICE_PREVIEW=1` previews them on staging. The old
   `options-lifecycle@13` wording moved here; its "no settlement yet" note is dropped.
+- **The bad case says what a 25% fall really does.** A fall that stays above the strike delivers
+  nothing: the line says so, and where delivery starts. Below the strike it gives what the owner
+  would hold and how far under what they paid, or that the premium covers it; never a negative
+  loss.
+- **A deposit or withdrawal run again with its key reads the ledger first.** Its card turned down,
+  lapsed or failed: exit 2, nothing moved, a new one is a new key. Still waiting or done: `already`,
+  with nothing new filed. The server answers a repeated key with the card it first filed, even after
+  the owner turned it down, so that answer alone said the card was waiting.

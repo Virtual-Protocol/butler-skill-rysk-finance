@@ -72,6 +72,24 @@ class Money(unittest.TestCase):
         self.assertIn("holds $10.00", out["error"]["message"])
         self.assertEqual(self.trades(), [])
 
+    def test_a_repeated_key_reads_the_ledger_before_filing(self):
+        code, out = run("deposit", "--amount", "25", "--idempotency-key", "rysk:dep:2")
+        self.assertEqual((code, len(self.trades())), (0, 1))
+        self.w.ledger["rysk:dep:2"] = {"approvalStatus": "rejected", "approvalId": 7}
+        code, out = run("deposit", "--amount", "25", "--idempotency-key", "rysk:dep:2")
+        self.assertEqual(code, 2)
+        self.assertIn("ended rejected", out["error"]["message"])
+        self.assertIn("nothing moved", out["error"]["message"])
+        self.w.ledger["rysk:wd:2"] = {"approvalStatus": "expired", "approvalId": 8}
+        code, out = run("withdraw", "--amount", "5", "--idempotency-key", "rysk:wd:2")
+        self.assertEqual(code, 2)
+        self.assertIn("withdrawal card filed under this key ended expired", out["error"]["message"])
+        self.w.ledger["rysk:dep:3"] = {"approvalStatus": "pending", "approvalId": 9}
+        code, out = run("deposit", "--amount", "25", "--idempotency-key", "rysk:dep:3")
+        self.assertEqual(code, 0)
+        self.assertEqual((out["filed"], out["already"], out["approvalId"]), (False, "pending", 9))
+        self.assertEqual(len(self.trades()), 1)
+
     def test_withdraw_all_takes_every_unit_at_six_decimals(self):
         self.w.usdc[TAKER.lower()] = 12345678
         code, out = run("withdraw", "--all", "--idempotency-key", "rysk:wd:1")

@@ -564,9 +564,47 @@ def tx_result(key):
     return "waiting", None
 
 
+_WALLET_IDS = {}
+
+
+def butler_wallet_id(address):
+    """The id Butler knows the owner's wallet at `address` by (`bevo-wallet list`): `--wallet` names a
+    wallet by its id or label, never its address."""
+    key = address.lower()
+    if key in _WALLET_IDS:
+        return _WALLET_IDS[key]
+    try:
+        done = subprocess.run(["bevo-wallet", "list"], capture_output=True, text=True, timeout=60,
+                              env={**os.environ, "BUTLER_OUTPUT": "json"})
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Unreadable("could not run bevo-wallet list: %s" % exc)
+    rows = (first_json(done.stdout) or {}).get("wallets") if done.returncode == 0 else None
+    if not isinstance(rows, list):
+        raise Unreadable("Butler's wallet list could not be read; nothing was signed")
+    hits = [r for r in rows if isinstance(r, dict) and r.get("status") != "archived" and r.get("walletId")
+            and str(r.get("address") or "").lower() == key]
+    if len(hits) != 1:
+        raise Refused("no Butler wallet of the owner's has the address %s (bevo-wallet list); nothing was signed"
+                      % address)
+    _WALLET_IDS[key] = str(hits[0]["walletId"])
+    return _WALLET_IDS[key]
+
+
 def wallet_flag():
-    """Which wallet signs, said to bevo-wallet: the duty's own when --wallet named one, else the main."""
-    return ["--sign-by-duty-wallet"] if WALLET["override"] else ["--main-wallet"]
+    """Which wallet signs, said to bevo-wallet: `--wallet` naming the duty's own when --wallet named one;
+    nothing in a chat, where the Butler signs with the main wallet. In a duty's run nothing would mean the
+    duty's own wallet, not the main one this skill priced for, so a duty names its wallet."""
+    if WALLET["override"]:
+        return ["--wallet", butler_wallet_id(WALLET["override"])]
+    if os.environ.get("BEVO_SERVICE_ID"):
+        raise Refused("inside a duty this skill acts only for the duty's own wallet (--wallet); nothing was signed")
+    return []
+
+
+def signer_flag():
+    """`bevo-wallet signer` reads the signing wallet of the session (the duty's own in its run, else the
+    main): with --wallet, it is also asked to be that wallet."""
+    return ["--expect-wallet", butler_wallet_id(WALLET["override"])] if WALLET["override"] else []
 
 
 #: Asks the Butler to sign as the wallet's own HyperEVM smart account (ERC-1271), not as the wallet.
@@ -685,7 +723,7 @@ def signing_note(wallet):
 def signer_view():
     """`bevo-wallet signer`'s prediction for typed data from the wallet in play: who signs, and whether
     it would sign at once ("auto") or file a card."""
-    return run_json(["bevo-wallet", "signer"] + wallet_flag() + ["--json"], "bevo-wallet signer")
+    return run_json(["bevo-wallet", "signer"] + signer_flag() + ["--json"], "bevo-wallet signer")
 
 
 # --- funding: the wallet's USDC between Base and HyperEVM ---------------------------------------

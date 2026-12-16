@@ -152,7 +152,9 @@ and no server row or route is touched.
 
 `scripts/portfolio.py` (`portfolio/v1`, keyless, no `bevo-*`): `valueUsd` is each unsettled put
 at the outcome it would settle to (settlement price once Rysk has one, spot before); free
-HyperEVM USDC is left out (the wallet view counts it). Never sold on Rysk: `not_used`. This sync
+HyperEVM USDC is left out (the wallet view counts it). Each put's `APR` detail is Rysk's own
+`apr` (premium over collateral, a year, from `createdAt` to expiry; checked against a live row),
+worked out the same way when Rysk leaves it out. Never sold on Rysk: `not_used`. This sync
 is the only writer of the `app.rysk.finance` row.
 
 Between hourly syncs the Butler refreshes the row itself, 8 s after a chat command or a duty's
@@ -169,6 +171,14 @@ never failing the command):
 
 Outside a Butler (no `bevo-platforms` on `PATH`) nothing is run. Its only file is the watcher's
 plan, removed when it stops.
+
+## Money in transit
+
+| Flow | Sent by | Normally takes | How the skill knows it landed |
+| --- | --- | --- | --- |
+| Deposit (the wallet's USDC bridged from Base to its own HyperEVM account) | `rysk.py deposit`, one card in chat; a duty's own run through `rysk.py ready` (`acp trade`, hands-free) | within minutes | the balance watcher (`rail.watch_balance`) reads the account's USDC on HyperEVM against what it held when the deposit was filed, for up to 2 hours; `ready` answers `ready` once the account holds the collateral |
+| Withdrawal (USDC from the HyperEVM account back to the wallet on Base) | `rysk.py withdraw`, one card in chat (`acp trade`). The teardown's `venue.py withdraw` moves no cash: the HyperEVM account is the wallet's own | within minutes | Butler's record of that trade (`bevo-read request <key>`): filled or failed |
+| Settlement (a put's collateral, or the asset, paid back into the HyperEVM account at expiry) | Rysk, after the put expires | within hours of expiry | the balance watcher reads the account 1 and 6 hours after each expiry; Rysk's own record of the put (`settlementCollateralPayout`, `settled[]`) says what it paid |
 
 ## Testing
 
@@ -188,6 +198,10 @@ python3 scripts/portfolio.py --address <wallet>
 1. Bump `version` in `SKILL.md` and add the `CHANGELOG.md` entry.
 2. Merge to `main` and tag `vX.Y.Z`.
 3. In `butler-skills`, point `skills.json` (`rysk-finance`) at the new tag.
+
+## Secret scan
+
+Every commit runs `.githooks/secret-scan.sh` (enable it once with `git config core.hooksPath .githooks`; needs `brew install gitleaks`), and CI runs the same check on every push and PR. It blocks credential files, provider tokens, wallet private keys for any chain and seed phrases. What it checks: `.githooks/secret-scan.sh` and `.gitleaks.toml`.
 
 ## Layout
 
